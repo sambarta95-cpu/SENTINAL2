@@ -130,7 +130,7 @@ DIST_DIR = os.path.join(ROOT_DIR, "miniapp", "dist")
 
 @app.get("/sentinel-panel")
 async def serve_sentinel_panel():
-    panel_path = os.path.join(ROOT_DIR, "miniapp_panel.html")
+    panel_path = os.path.join(os.path.dirname(__file__), "miniapp_panel.html")
     if os.path.isfile(panel_path):
         return FileResponse(panel_path)
     return JSONResponse({"error": "Upload miniapp_panel.html to the repo root first."}, status_code=404)
