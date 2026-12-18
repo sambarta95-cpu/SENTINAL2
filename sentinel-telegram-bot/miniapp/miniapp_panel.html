@@ -1,0 +1,156 @@
+<!-- ===== SENTINEL OVERVIEW UPGRADE (Place ABOVE "Members Active Today") ===== -->
+<style>
+  .s-card { background: rgba(20,24,44,.9); border: 1px solid rgba(56,189,248,.28); border-radius: 16px; padding: 14px; margin-bottom: 12px; color: #f1f5f9; font-family: system-ui, sans-serif; }
+  .s-row { display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+  .s-big { font-size: 26px; font-weight: 800; color: #38bdf8; }
+  .s-sub { font-size: 12px; color: #94a3b8; }
+  .s-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .s-pill { background: rgba(56,189,248,.12); border: 1px solid rgba(56,189,248,.3); color: #e2e8f0; border-radius: 999px; padding: 4px 10px; font-size: 12px; }
+  .s-btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+  .s-btn { flex: 1 1 auto; background: #1e293b; border: 1px solid #334155; color: #e2e8f0; padding: 8px 10px; border-radius: 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .s-btn.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .s-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  .s-table th { text-align: left; color: #94a3b8; border-bottom: 1px solid #334155; padding: 6px 4px; }
+  .s-table td { padding: 7px 4px; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .s-hidden { display: none; }
+</style>
+
+<div class="s-card" id="sentinel-today-card">
+  <div class="s-row" onclick="toggleTodayExpand()">
+    <div>
+      <div class="s-sub">MESSAGES COUNTED TODAY (TAP TO EXPAND)</div>
+      <div class="s-big" id="s-today-total">0</div>
+    </div>
+    <div style="text-align:right">
+      <div class="s-sub">Warns: <b id="s-today-warns">0</b></div>
+      <div class="s-sub">Hate Speech: <b id="s-today-hate" style="color:#f87171">0</b></div>
+    </div>
+  </div>
+
+  <div id="s-today-details" class="s-hidden" style="margin-top:12px;">
+    <div class="s-sub">MESSAGE TYPES</div>
+    <div class="s-pills" id="s-type-pills"></div>
+
+    <div class="s-sub" style="margin-top:10px;">LANGUAGES SPOKEN</div>
+    <div class="s-pills" id="s-lang-pills"></div>
+
+    <table class="s-table">
+      <thead><tr><th>Member</th><th>Msgs</th><th>Types (T/S/G/M)</th><th>Lang</th><th>Warn/Hate</th></tr></thead>
+      <tbody id="s-today-members"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Main Page Quick-Access Table Buttons -->
+<div class="s-card">
+  <div class="s-sub">LEADERBOARDS &amp; ACCESS TABLES</div>
+  <div class="s-btns">
+    <button class="s-btn" onclick="loadBoard('all', this)">All-Time</button>
+    <button class="s-btn" onclick="loadBoard('daily', this)">Daily</button>
+    <button class="s-btn" onclick="loadBoard('weekly', this)">Weekly</button>
+    <button class="s-btn" onclick="loadBoard('monthly', this)">Monthly</button>
+    <button class="s-btn" onclick="loadBoard('rep', this)">Rep Board</button>
+    <button class="s-btn" onclick="loadApproved(this)">Approved</button>
+    <button class="s-btn" onclick="showImportBox(this)">Import</button>
+  </div>
+
+  <div id="s-board-wrap" class="s-hidden">
+    <table class="s-table">
+      <thead id="s-board-head"></thead>
+      <tbody id="s-board-body"></tbody>
+    </table>
+  </div>
+
+  <div id="s-import-wrap" class="s-hidden" style="margin-top:10px;">
+    <div class="s-sub">1. Upload Chats_2026-12-18.json (All-Time + Monthly/Weekly/Daily)</div>
+    <input type="file" id="s-json-file" accept=".json" style="margin:6px 0; color:#cbd5e1;" />
+    <button class="s-btn active" onclick="uploadHistoryJson()">Import Chat JSON</button>
+
+    <div class="s-sub" style="margin-top:12px;">2. Paste Legacy Rep (one per line: user_id_or_@username, rep)</div>
+    <textarea id="s-rep-text" rows="4" style="width:100%; background:#0f172a; color:#f8fafc; border:1px solid #334155; border-radius:8px; padding:6px;" placeholder="@raika, 13&#10;19425770, 5"></textarea>
+    <button class="s-btn active" style="margin-top:6px;" onclick="uploadRepLines()">Import Rep Points</button>
+    <div id="s-import-status" class="s-sub" style="margin-top:8px; color:#38bdf8;"></div>
+  </div>
+</div>
+
+<script>
+  async function loadTodayAnalytics() {
+    const res = await fetch('/api/sentinel/today');
+    const d = await res.json();
+    document.getElementById('s-today-total').textContent = (d.total_messages_today || 0).toLocaleString();
+    document.getElementById('s-today-warns').textContent = d.warns_today || 0;
+    document.getElementById('s-today-hate').textContent = d.hate_speech_today || 0;
+
+    document.getElementById('s-type-pills').innerHTML = Object.entries(d.by_type || {})
+      .map(([k, v]) => `<span class="s-pill">${k}: <b>${v}</b></span>`).join('') || '<span class="s-sub">No messages yet</span>';
+    document.getElementById('s-lang-pills').innerHTML = Object.entries(d.by_language || {})
+      .map(([k, v]) => `<span class="s-pill">${k}: <b>${v}</b></span>`).join('') || '<span class="s-sub">None</span>';
+    document.getElementById('s-today-members').innerHTML = (d.members || []).map(m =>
+      `<tr><td>${m.name}</td><td><b>${m.total}</b></td><td>${m.text_cnt}/${m.sticker_cnt}/${m.gif_cnt}/${m.media_cnt}</td><td>${m.primary_language}</td><td>${m.warns}/${m.hate_speech}</td></tr>`
+    ).join('');
+  }
+
+  function toggleTodayExpand() {
+    document.getElementById('s-today-details').classList.toggle('s-hidden');
+  }
+
+  function setActiveBtn(btn) {
+    document.querySelectorAll('.s-btn').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+  }
+
+  async function loadBoard(period, btn) {
+    setActiveBtn(btn);
+    document.getElementById('s-import-wrap').classList.add('s-hidden');
+    document.getElementById('s-board-wrap').classList.remove('s-hidden');
+    const res = await fetch(`/api/sentinel/leaderboard?period=${period}&limit=50`);
+    const d = await res.json();
+    document.getElementById('s-board-head').innerHTML =
+      `<tr><th>#</th><th>Member</th><th>LVL</th><th>${period === 'rep' ? 'Rep' : 'Msgs'}</th><th>Total Rep</th></tr>`;
+    document.getElementById('s-board-body').innerHTML = (d.rows || []).map(r =>
+      `<tr><td>${r.rank}</td><td>${r.name}</td><td>LVL ${r.level}</td><td><b>${Number(r.score).toLocaleString()}</b></td><td>${r.rep}</td></tr>`
+    ).join('') || '<tr><td colspan="5">No data yet</td></tr>';
+  }
+
+  async function loadApproved(btn) {
+    setActiveBtn(btn);
+    document.getElementById('s-import-wrap').classList.add('s-hidden');
+    document.getElementById('s-board-wrap').classList.remove('s-hidden');
+    const res = await fetch('/api/sentinel/approved');
+    const d = await res.json();
+    document.getElementById('s-board-head').innerHTML = '<tr><th>User ID</th><th>Member</th><th>Username</th></tr>';
+    document.getElementById('s-board-body').innerHTML = (d.rows || []).map(r =>
+      `<tr><td>${r.user_id}</td><td>${r.name}</td><td>${r.username ? '@' + r.username : '-'}</td></tr>`
+    ).join('') || '<tr><td colspan="3">No approved users yet</td></tr>';
+  }
+
+  function showImportBox(btn) {
+    setActiveBtn(btn);
+    document.getElementById('s-board-wrap').classList.add('s-hidden');
+    document.getElementById('s-import-wrap').classList.remove('s-hidden');
+  }
+
+  async function uploadHistoryJson() {
+    const file = document.getElementById('s-json-file').files[0];
+    if (!file) return alert('Select Chats_2026-12-18.json first');
+    const status = document.getElementById('s-import-status');
+    status.textContent = 'Importing 54,609 messages... please wait...';
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch('/api/sentinel/import-json', { method: 'POST', body: fd });
+    const d = await res.json();
+    status.textContent = `Imported ${d.members_imported} members (seeded ${d.current_month_messages_seeded} current-month msgs).`;
+    loadTodayAnalytics();
+  }
+
+  async function uploadRepLines() {
+    const lines = document.getElementById('s-rep-text').value;
+    const res = await fetch('/api/sentinel/import-rep', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines })
+    });
+    const d = await res.json();
+    document.getElementById('s-import-status').textContent = `Rep updated: ${d.updated} members (unmatched: ${d.unmatched}).`;
+  }
+
+  loadTodayAnalytics();
+</script>
