@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import time
 from typing import Any, Dict, List
 from google import genai
 from google.genai import types
@@ -8,6 +9,13 @@ from backend.ai.base import AIProvider
 from backend.config import settings
 
 logger = logging.getLogger(__name__)
+
+FALLBACK_MODEL_CHAIN = [
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
+]
 
 MODERATION_SYSTEM_PROMPT = """
 You are Sentinel, an elite multilingual Telegram group moderation AI fluent in English, Hindi (Devanagari), and Hinglish (Romanized Hindi).
@@ -86,9 +94,18 @@ def _safe_json_loads(raw: str, fallback: Dict[str, Any]) -> Dict[str, Any]:
 class GeminiProvider(AIProvider):
     def __init__(self):
         self.api_key = settings.GEMINI_API_KEY
-        self.model = settings.GEMINI_MODEL
+        self.model = settings.GEMINI_MODEL or "gemini-3.1-flash-lite"
         self.client = genai.Client(api_key=self.api_key) if self.api_key else None
         self._semaphore = asyncio.Semaphore(settings.AI_MAX_CONCURRENCY)
+        self._cooldown_until: Dict[str, float] = {}
+
+    def _candidate_models(self) -> List[str]:
+        ordered = [self.model, *FALLBACK_MODEL_CHAIN]
+        seen = []
+        for m in ordered:
+            if m and m not in seen:
+                seen.append(m)
+        return seen
 
     async def _generate(self, system_instruction: str, prompt: str, json_mode: bool = False) -> str:
         if not self.client:
@@ -100,17 +117,48 @@ class GeminiProvider(AIProvider):
         }
         if json_mode:
             config_kwargs["response_mime_type"] = "application/json"
+        if hasattr(types, "AutomaticFunctionCallingConfig"):
+            config_kwargs["automatic_function_calling"] = types.AutomaticFunctionCallingConfig(disable=True)
 
-        def _call():
-            resp = self.client.models.generate_content(
-                model=self.model,
-                contents=prompt,
-                config=types.GenerateContentConfig(**config_kwargs),
-            )
-            return resp.text or ""
+        last_err: Exception | None = None
+        now = time.monotonic()
 
-        async with self._semaphore:
-            return await asyncio.to_thread(_call)
+        for model_name in self._candidate_models():
+            if self._cooldown_until.get(model_name, 0.0) > now:
+                continue
+
+            for attempt in range(2):
+                def _call(m=model_name):
+                    resp = self.client.models.generate_content(
+                        model=m,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(**config_kwargs),
+                    )
+                    return resp.text or ""
+
+                try:
+                    async with self._semaphore:
+                        return await asyncio.wait_for(asyncio.to_thread(_call), timeout=12.0)
+                except Exception as exc:
+                    last_err = exc
+                    err_str = str(exc).upper()
+                    if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                        cooldown = 3600.0 if ("PERDAY" in err_str or "PER DAY" in err_str) else 65.0
+                        self._cooldown_until[model_name] = time.monotonic() + cooldown
+                        logger.warning("Gemini model %s hit 429; cooling down %.0fs and falling back.", model_name, cooldown)
+                        break
+                    if "404" in err_str or "NOT_FOUND" in err_str:
+                        self._cooldown_until[model_name] = time.monotonic() + 3600.0
+                        logger.warning("Gemini model %s unavailable (404); skipping.", model_name)
+                        break
+                    if attempt == 0 and ("503" in err_str or "UNAVAILABLE" in err_str or isinstance(exc, asyncio.TimeoutError)):
+                        await asyncio.sleep(0.8)
+                        continue
+                    self._cooldown_until[model_name] = time.monotonic() + 30.0
+                    logger.warning("Gemini model %s failed (%s); falling back.", model_name, exc)
+                    break
+
+        raise RuntimeError(f"All Gemini models unavailable: {last_err}")
 
     async def analyze_message(
         self,
@@ -164,7 +212,7 @@ class GeminiProvider(AIProvider):
             return await self._generate(OWNER_ANALYST_PROMPT, prompt, json_mode=False)
         except Exception as e:
             logger.error("Gemini owner_chat error: %s", e)
-            return f"Apologies, I encountered a temporary AI error while analyzing telemetry: {e}"
+            return "Apologies, Gemini is temporarily overloaded across all models. Please try again in a minute."
 
     async def builder_converse(
         self,
