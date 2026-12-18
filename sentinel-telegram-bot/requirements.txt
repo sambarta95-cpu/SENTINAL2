@@ -16,3 +16,4 @@ asyncpg
 Pillow
 google-genai
 ijson
+python-multipart
