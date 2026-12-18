@@ -21,7 +21,7 @@ export default function OverviewTab({ data, onNavigate }) {
 
   const [today, setToday] = useState(null);
   const [todayExpanded, setTodayExpanded] = useState(false);
-  const [activeTab, setActiveTab] = useState(null); // 'all' | 'daily' | 'weekly' | 'monthly' | 'rep' | 'approved' | 'import'
+  const [activeTab, setActiveTab] = useState(null);
   const [tableRows, setTableRows] = useState([]);
   const [loadingTable, setLoadingTable] = useState(false);
   const [jsonFile, setJsonFile] = useState(null);
@@ -34,7 +34,7 @@ export default function OverviewTab({ data, onNavigate }) {
       const res = await fetch(`/api/sentinel/today${chatQuery ? `?${chatQuery}` : ''}`);
       if (res.ok) setToday(await res.json());
     } catch {
-      // ignore network blip
+      // ignore transient error
     }
   };
 
@@ -70,11 +70,11 @@ export default function OverviewTab({ data, onNavigate }) {
 
   const handleJsonImport = async () => {
     if (!jsonFile) {
-      setImportStatus('Please choose Chats_2026-12-18.json first.');
+      setImportStatus('Select Chats_2026-12-18.json first.');
       return;
     }
     setImporting(true);
-    setImportStatus('Importing full chat history into PostgreSQL...');
+    setImportStatus('Importing chat history into PostgreSQL...');
     try {
       const fd = new FormData();
       fd.append('file', jsonFile);
@@ -141,7 +141,7 @@ export default function OverviewTab({ data, onNavigate }) {
         >
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-cyan-500/15 text-cyan-400">
-              <MessageSquare size="{20}"/>
+              <MessageSquare size={20} />
             </div>
             <div>
               <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
@@ -176,12 +176,12 @@ export default function OverviewTab({ data, onNavigate }) {
               className="p-1.5 rounded-lg bg-slate-800/80 text-slate-400 hover:text-cyan-300"
               title="Refresh today's stats"
             >
-              <RefreshCw size="{14}"/>
+              <RefreshCw size={14} />
             </button>
             {todayExpanded ? (
-              <ChevronUp className="text-slate-400" size="{18}"/>
+              <ChevronUp size={18} className="text-slate-400" />
             ) : (
-              <ChevronDown className="text-slate-400" size="{18}"/>
+              <ChevronDown size={18} className="text-slate-400" />
             )}
           </div>
         </div>
@@ -270,7 +270,7 @@ export default function OverviewTab({ data, onNavigate }) {
       <div className="glass-card rounded-2xl p-4">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
-            <Trophy className="text-cyan-400" size="{14}"/>
+            <Trophy size={14} className="text-cyan-400" />
             <span>Leaderboards, Whitelist &amp; Import</span>
           </div>
           {activeTab && (
@@ -364,7 +364,7 @@ export default function OverviewTab({ data, onNavigate }) {
           <div className="mt-4 pt-4 border-t border-slate-800/80 space-y-4 text-xs">
             <div className="space-y-2">
               <div className="font-semibold text-slate-200 flex items-center gap-1.5">
-                <Upload className="text-cyan-400" size="{14}"/>
+                <Upload size={14} className="text-cyan-400" />
                 1. Import Telegram Chat JSON (Chats_2026-12-18.json)
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -425,7 +425,7 @@ export default function OverviewTab({ data, onNavigate }) {
             {group.health_delta_week >= 0 ? `▲ +${group.health_delta_week}` : `▼ ${group.health_delta_week}`} pts this week
           </div>
           <div className="mt-3">
-            <Sparkline area color="#10b981" data="{health_trend}" height="{36}" width="{170}"/>
+            <Sparkline data={health_trend} color="#10b981" area height={36} width={170} />
           </div>
         </div>
 
@@ -433,7 +433,7 @@ export default function OverviewTab({ data, onNavigate }) {
         <div className="glass-card rounded-2xl p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400 font-medium">Users Monitored</span>
-            <div className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-400"><Users size="{15}"/></div>
+            <div className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-400"><Users size={15} /></div>
           </div>
           <div className="text-3xl font-extrabold text-white mt-3">{metrics.users_monitored.toLocaleString()}</div>
           <div className="text-[11px] text-emerald-400 mt-1">▲ Active 24/7 telemetry</div>
@@ -443,7 +443,7 @@ export default function OverviewTab({ data, onNavigate }) {
         <div className="glass-card rounded-2xl p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400 font-medium">Watching</span>
-            <div className="p-1.5 rounded-lg bg-amber-500/15 text-amber-400"><Eye size="{15}"/></div>
+            <div className="p-1.5 rounded-lg bg-amber-500/15 text-amber-400"><Eye size={15} /></div>
           </div>
           <div className="text-3xl font-extrabold text-white mt-3">{metrics.watching}</div>
           <div className="text-[11px] text-slate-400 mt-1">Low-level flags</div>
@@ -453,7 +453,7 @@ export default function OverviewTab({ data, onNavigate }) {
         <div className="glass-card rounded-2xl p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400 font-medium">Elevated</span>
-            <div className="p-1.5 rounded-lg bg-orange-500/15 text-orange-400"><TrendingUp size="{15}"/></div>
+            <div className="p-1.5 rounded-lg bg-orange-500/15 text-orange-400"><TrendingUp size={15} /></div>
           </div>
           <div className="text-3xl font-extrabold text-white mt-3">{metrics.elevated}</div>
           <div className="text-[11px] text-slate-400 mt-1">Repeat warnings</div>
@@ -463,7 +463,7 @@ export default function OverviewTab({ data, onNavigate }) {
         <div className="glass-card rounded-2xl p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400 font-medium">Critical</span>
-            <div className="p-1.5 rounded-lg bg-rose-500/15 text-rose-400"><ShieldAlert size="{15}"/></div>
+            <div className="p-1.5 rounded-lg bg-rose-500/15 text-rose-400"><ShieldAlert size={15} /></div>
           </div>
           <div className="text-3xl font-extrabold text-white mt-3">{metrics.critical}</div>
           <div className="text-[11px] text-rose-400 mt-1">Auto-muted &amp; escalated</div>
@@ -509,9 +509,14 @@ export default function OverviewTab({ data, onNavigate }) {
                         </div>
                       </div>
                     </td>
-                    <td className="py-3 pr-3"><RiskBadge tier="{u.risk_tier}"/></td>
+                    <td className="py-3 pr-3"><RiskBadge tier={u.risk_tier} /></td>
                     <td className="py-3 pr-3 hidden sm:table-cell">
-                      <Sparkline '#f43f5e' '#f59e0b'} 'BANNED' 'CRITICAL' : ? color="{u.risk_tier" data="{u.trend_7d}" height="{24}" u.risk_tier="==" width="{76}" ||/>
+                      <Sparkline
+                        data={u.trend_7d}
+                        color={u.risk_tier === 'BANNED' || u.risk_tier === 'CRITICAL' ? '#f43f5e' : '#f59e0b'}
+                        height={24}
+                        width={76}
+                      />
                     </td>
                     <td className="py-3 pr-3 hidden md:table-cell">
                       <div className="space-y-0.5 text-[11px] text-slate-400">
@@ -524,7 +529,7 @@ export default function OverviewTab({ data, onNavigate }) {
                       </div>
                     </td>
                     <td className="py-3 text-right font-mono font-bold text-slate-100">
-                      {u.risk_score.toFixed(2)} <ChevronRight className="inline text-slate-500" size="{14}"/>
+                      {u.risk_score.toFixed(2)} <ChevronRight size={14} className="inline text-slate-500" />
                     </td>
                   </tr>
                 ))}
@@ -551,7 +556,7 @@ export default function OverviewTab({ data, onNavigate }) {
                 <div key={e.id} className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800/90 hover:border-cyan-500/30 transition">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <AlertTriangle 'PENDING' 'text-amber-400' 'text-rose-400'} : ? className="{e.status" size="{14}"/>
+                      <AlertTriangle size={14} className={e.status === 'PENDING' ? 'text-amber-400' : 'text-rose-400'} />
                       <span className="text-xs font-bold text-slate-100">{e.title}</span>
                     </div>
                     <span className={`text-[10px] px-2 py-0.5 rounded font-semibold ${e.status === 'PENDING' ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-400'}`}>
