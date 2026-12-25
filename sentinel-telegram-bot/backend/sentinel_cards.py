@@ -536,4 +536,274 @@ def render_rank_card(
     # 2. Vertical separator line between avatar and name
     sep = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     sd = ImageDraw.Draw(sep)
-    sd.line([(230, 58), (230,
+    sd.line([(230, 58), (230, 174)], fill=(235, 230, 255, 130), width=2)
+    img = Image.alpha_composite(img, sep)
+
+    # 3. Top-Right Glowing Crown Badge ("TOP #1" etc.)
+    badge_txt = f"TOP #{user['rank']}"
+    f_badge = _load_font(23, bold=True)
+    tmp_d = ImageDraw.Draw(img)
+    bb = tmp_d.textbbox((0, 0), badge_txt, font=f_badge)
+    badge_w = (bb[2] - bb[0]) + 92
+    bx2, by1, by2 = w - 26, 22, 78
+    bx1 = bx2 - badge_w
+
+    badge_glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(badge_glow).rounded_rectangle([bx1 - 4, by1 - 4, bx2 + 4, by2 + 4], radius=30, fill=(*glow, 95))
+    img = Image.alpha_composite(img, badge_glow.filter(ImageFilter.GaussianBlur(10)))
+    img = _glass_rect(img, [bx1, by1, bx2, by2], radius=28, fill=(14, 11, 26, 215), outline=(*accent, 220), width=2)
+
+    # Crisp 2x crown icon inside badge
+    crown_tile = Image.new("RGBA", (88, 72), (0, 0, 0, 0))
+    crown_col = (252, 206, 84, 255) if user["rank"] <= 3 else (*accent, 255)
+    _draw_crown_vector(ImageDraw.Draw(crown_tile), 44, 36, 1.55, crown_col)
+    img.alpha_composite(crown_tile.resize((44, 36), Image.LANCZOS), (bx1 + 16, by1 + 10))
+
+    draw = ImageDraw.Draw(img)
+    draw.text((bx1 + 68, (by1 + by2) // 2), badge_txt, fill=(255, 255, 255, 255), font=f_badge, anchor="lm")
+
+    # 4. Name, @username, and flanked tagline
+    name_clean = _clean_text(user["name"], 20).upper()
+    max_hdr_w = bx1 - 290
+    f_name = _fit_font(draw, name_clean, max_hdr_w - 30, 44, min_size=26, bold=True)
+    _draw_tracked_text(draw, 262, 82, name_clean, f_name, (255, 255, 255, 255), tracking=4)
+
+    handle = f"@{user['username']}" if user.get("username") else _clean_text(chat_title or "Group", 24)
+    f_handle = _fit_font(draw, handle, max_hdr_w, 31, min_size=20, bold=True)
+    draw.text((262, 132), _clean_text(handle, 26), fill=(*accent, 255), font=f_handle, anchor="lm")
+
+    sub_txt = _clean_text(tagline, 32) if tagline else _clean_text(chat_title or "Sentinel Member", 28)
+    f_tag = _load_font(20, bold=False)
+    tb = draw.textbbox((0, 0), sub_txt, font=f_tag)
+    tw = tb[2] - tb[0]
+    tag_y = 172
+    draw.line([(246, tag_y), (294, tag_y)], fill=(180, 175, 205, 95), width=2)
+    draw.text((310, tag_y), sub_txt, fill=(185, 182, 205, 230), font=f_tag, anchor="lm")
+    draw.line([(310 + tw + 16, tag_y), (min(bx1 - 24, 310 + tw + 74), tag_y)], fill=(180, 175, 205, 95), width=2)
+
+    # 5. Middle Glass Level & Progress Panel
+    px1, py1, px2, py2 = 30, 218, w - 30, 336
+    img = _glass_rect(img, [px1, py1, px2, py2], radius=28, fill=(16, 13, 28, 170), outline=(220, 205, 255, 95), width=2)
+
+    # Top specular flare on glass panel border
+    flare = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    fld = ImageDraw.Draw(flare)
+    fld.ellipse([520, py1 - 6, 740, py1 + 8], fill=(255, 255, 255, 160))
+    fld.ellipse([px2 - 90, py2 - 14, px2 + 6, py2 + 6], fill=(245, 235, 255, 130))
+    img = Image.alpha_composite(img, flare.filter(ImageFilter.GaussianBlur(7)))
+
+    draw = ImageDraw.Draw(img)
+    f_lvl = _load_font(28, bold=True)
+    f_xp = _load_font(22, bold=False)
+    f_xp_pct = _load_font(22, bold=True)
+
+    lbl = "Current Level: "
+    draw.text((68, 252), lbl, fill=(250, 248, 255, 255), font=f_lvl, anchor="lm")
+    lb = draw.textbbox((0, 0), lbl, font=f_lvl)
+    draw.text((68 + (lb[2] - lb[0]) + 4, 252), str(user["level"]), fill=(*accent, 255), font=f_lvl, anchor="lm")
+
+    pct_part = f"({user['percent']}%)"
+    xp_part = f"{user['current_xp']:,} / {user['needed_xp']:,} msgs "
+    pb = draw.textbbox((0, 0), pct_part, font=f_xp_pct)
+    pw = pb[2] - pb[0]
+    draw.text((w - 68, 252), pct_part, fill=(*accent, 255), font=f_xp_pct, anchor="rm")
+    draw.text((w - 68 - pw - 4, 252), xp_part, fill=(190, 188, 212, 230), font=f_xp, anchor="rm")
+
+    # Recessed Progress Track
+    tx1, ty1, tx2, ty2 = 66, 280, w - 66, 314
+    bar_h = ty2 - ty1
+    img = _glass_rect(img, [tx1, ty1, tx2, ty2], radius=bar_h // 2, fill=(28, 23, 46, 195), outline=(170, 155, 215, 75), width=1)
+    # Subtle next-level pill cap at far right of track
+    img = _glass_rect(img, [tx2 - 54, ty1, tx2, ty2], radius=bar_h // 2, fill=(255, 255, 255, 26))
+
+    # Glowing Gradient Fill Bar
+    usable_w = (tx2 - tx1) - 64
+    pct_clamped = max(6, min(100, int(user["percent"])))
+    fill_w = max(bar_h + 18, int(usable_w * (pct_clamped / 100.0)))
+
+    bar_glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(bar_glow).rounded_rectangle(
+        [tx1 - 2, ty1 - 3, tx1 + fill_w + 6, ty2 + 3], radius=bar_h // 2 + 3, fill=(*glow, 130)
+    )
+    img = Image.alpha_composite(img, bar_glow.filter(ImageFilter.GaussianBlur(10)))
+
+    fill_img = Image.new("RGBA", (fill_w, bar_h), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(fill_img)
+    for x in range(fill_w):
+        t = x / max(1, fill_w - 1)
+        r = int(accent2[0] * (1 - t) + accent[0] * t)
+        g = int(accent2[1] * (1 - t) + accent[1] * t)
+        b = int(accent2[2] * (1 - t) + accent[2] * t)
+        fd.line([(x, 0), (x, bar_h)], fill=(r, g, b, 255))
+    fmask = Image.new("L", (fill_w, bar_h), 0)
+    ImageDraw.Draw(fmask).rounded_rectangle([0, 0, fill_w - 1, bar_h - 1], radius=bar_h // 2, fill=255)
+    img.paste(fill_img, (tx1, ty1), fmask)
+
+    # Luminous circular knob at progress tip
+    kx = tx1 + fill_w - bar_h // 2
+    ky = (ty1 + ty2) // 2
+    knob = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    kd = ImageDraw.Draw(knob)
+    kd.ellipse([kx - 20, ky - 20, kx + 20, ky + 20], fill=(*accent, 220))
+    knob_blur = knob.filter(ImageFilter.GaussianBlur(8))
+    img = Image.alpha_composite(img, knob_blur)
+    knob_core = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    kcd = ImageDraw.Draw(knob_core)
+    kcd.ellipse([kx - 16, ky - 16, kx + 16, ky + 16], fill=(235, 200, 255, 255))
+    kcd.ellipse([kx - 10, ky - 10, kx + 10, ky + 10], fill=(255, 245, 255, 220))
+    img = Image.alpha_composite(img, knob_core)
+
+    # Next Level number inside right cap
+    draw = ImageDraw.Draw(img)
+    draw.text((tx2 - 27, ky), str(user["level"] + 1), fill=(255, 255, 255, 255), font=_load_font(24, bold=True), anchor="mm")
+
+    # 6. Bottom 3 Chamfered Stat Cards
+    gap = 24
+    cw = (w - 60 - gap * 2) // 3
+    ch = 122
+    cy_top = 354
+
+    cards_cfg = [
+        ("rank", "Rank", f"#{user['rank']}/{user['total_members']}", True, 1),
+        ("chat", "Chat Message Count", f"{_compact_num(user['total_messages'])} Messages", False, 1),
+        ("rep", "Reputation", f"{int(user.get('rep', 0)):,} Rep", False, 3),
+    ]
+    for i, (kind, label, val, hl, slashes) in enumerate(cards_cfg):
+        cx1 = 30 + i * (cw + gap)
+        tile = _make_chamfer_stat_card(cw, ch, accent, glow, kind, label, val, highlight_left=hl, slashes=slashes)
+        img.alpha_composite(tile, (cx1 - 12, cy_top - 12))
+
+    out = io.BytesIO()
+    img.convert("RGB").save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def render_leaderboard_card(
+    period: str,
+    chat_title: str,
+    rows: list[dict[str, Any]],
+    avatars: dict[int, Optional[bytes]],
+) -> bytes:
+    theme = BOARD_THEMES.get(period, BOARD_THEMES["all"])
+    accent = theme["accent"]
+
+    visible_rows = rows[:10]
+    row_h = 90
+    row_count = max(1, len(visible_rows))
+    w = 980
+    h = 250 + row_count * row_h + 88
+
+    img = _make_cosmic_bg(w, h, (8, 7, 16), (18, 13, 34), theme["glow"], with_crown_watermark=False)
+
+    f_brand = _load_font(26, bold=True)
+    f_title = _load_font(50, bold=True)
+    f_sub = _load_font(20, bold=True)
+    f_hdr = _load_font(18, bold=True)
+    f_rank = _load_font(28, bold=True)
+    f_name = _load_font(26, bold=True)
+    f_lvl = _load_font(18, bold=True)
+    f_score = _load_font(28, bold=True)
+    f_foot = _load_font(18, bold=False)
+
+    tmp_draw = ImageDraw.Draw(img)
+    sb = tmp_draw.textbbox((0, 0), theme["sub"], font=f_sub)
+    sub_w = (sb[2] - sb[0]) + 36
+    img = _glass_rect(
+        img,
+        [w - 48 - sub_w, 114, w - 48, 156],
+        radius=20,
+        fill=(*accent, 42),
+        outline=(*accent, 185),
+        width=2,
+    )
+
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([46, 36, 62, 70], radius=4, fill=(*accent, 255))
+    draw.text((76, 53), "SENTINEL", fill=(246, 250, 255, 255), font=f_brand, anchor="lm")
+    draw.text((w - 48, 53), _clean_text(chat_title or "Group", 24), fill=(185, 182, 215, 255), font=f_sub, anchor="rm")
+    draw.line([(46, 88), (w - 46, 88)], fill=(255, 255, 255, 34), width=1)
+
+    draw.text((46, 134), theme["title"], fill=(255, 255, 255, 255), font=f_title, anchor="lm")
+    draw.text((w - 48 - sub_w // 2, 135), theme["sub"], fill=(*accent, 255), font=f_sub, anchor="mm")
+
+    draw.text((56, 206), "MEMBER", fill=(160, 165, 198, 255), font=f_hdr, anchor="lm")
+    draw.text((w - 56, 206), theme["col"], fill=(160, 165, 198, 255), font=f_hdr, anchor="rm")
+
+    y = 236
+    for idx, row in enumerate(visible_rows, 1):
+        cy = y + (row_h - 10) // 2
+        if idx == 1:
+            img = _glass_rect(
+                img, [44, y, w - 44, y + row_h - 10], radius=18,
+                fill=(*accent, 44), outline=(*accent, 205), width=2,
+            )
+        else:
+            img = _glass_rect(
+                img, [44, y, w - 44, y + row_h - 10], radius=15,
+                fill=(255, 255, 255, 14), outline=(255, 255, 255, 32), width=1,
+            )
+
+        # Clean circle avatar for leaderboard rows
+        av_size = 56
+        av_img = None
+        raw_av = avatars.get(row["user_id"])
+        if raw_av:
+            try:
+                src = Image.open(io.BytesIO(raw_av)).convert("RGBA")
+                side = min(src.width, src.height)
+                av_img = src.crop(((src.width - side) // 2, (src.height - side) // 2, (src.width + side) // 2, (src.height + side) // 2)).resize((av_size, av_size), Image.LANCZOS)
+            except Exception:
+                av_img = None
+        if av_img is None:
+            av_img = Image.new("RGBA", (av_size, av_size), (26, 20, 44, 255))
+            ImageDraw.Draw(av_img).text(
+                (av_size // 2, av_size // 2),
+                (_clean_text(row["name"], 2)[0] if row["name"] else "M").upper(),
+                fill=(245, 240, 255, 255),
+                font=_load_font(26, bold=True),
+                anchor="mm",
+            )
+        amask = Image.new("L", (av_size * 2, av_size * 2), 0)
+        ImageDraw.Draw(amask).ellipse([0, 0, av_size * 2 - 1, av_size * 2 - 1], fill=255)
+        img.paste(av_img, (122, cy - av_size // 2), amask.resize((av_size, av_size), Image.LANCZOS))
+        ring_col = (*accent, 220) if idx <= 3 else (140, 145, 180, 160)
+        ImageDraw.Draw(img).ellipse([120, cy - av_size // 2 - 2, 122 + av_size + 2, cy + av_size // 2 + 2], outline=ring_col, width=2)
+
+        draw = ImageDraw.Draw(img)
+        rank_color = (*accent, 255) if idx <= 3 else (175, 180, 210, 255)
+        draw.text((82, cy), f"{idx:02d}", fill=rank_color, font=f_rank, anchor="mm")
+        draw.text((202, cy), _clean_text(row["name"], 24), fill=(248, 250, 255, 255), font=f_name, anchor="lm")
+
+        score_str = f"{int(row['score']):,}"
+        scb = draw.textbbox((0, 0), score_str, font=f_score)
+        score_w = scb[2] - scb[0]
+        draw.text((w - 64, cy), score_str, fill=(255, 255, 255, 255), font=f_score, anchor="rm")
+
+        if period != "rep":
+            lvl_str = f"LVL {row['level']}"
+            lb = draw.textbbox((0, 0), lvl_str, font=f_lvl)
+            pw = (lb[2] - lb[0]) + 26
+            px2 = (w - 64) - score_w - 22
+            px1 = px2 - pw
+            img = _glass_rect(
+                img, [px1, cy - 17, px2, cy + 17], radius=12,
+                fill=(*accent, 34), outline=(*accent, 145), width=1,
+            )
+            draw = ImageDraw.Draw(img)
+            draw.text(((px1 + px2) // 2, cy), lvl_str, fill=(*accent, 255), font=f_lvl, anchor="mm")
+
+        y += row_h
+
+    if not visible_rows:
+        draw = ImageDraw.Draw(img)
+        msg = "No reputation points yet. Reply to someone with /rep!" if period == "rep" else "No messages recorded yet."
+        draw.text((w // 2, y + 36), msg, fill=(175, 182, 212, 255), font=f_name, anchor="mm")
+
+    draw = ImageDraw.Draw(img)
+    draw.line([(46, h - 68), (w - 46, h - 68)], fill=(255, 255, 255, 28), width=1)
+    draw.text((48, h - 38), "SENTINEL  |  STATS & MODERATION", fill=(150, 156, 190, 255), font=f_foot, anchor="lm")
+    draw.text((w - 48, h - 38), "Powered by Sentinel Engine", fill=(150, 156, 190, 255), font=f_foot, anchor="rm")
+
+    out = io.BytesIO()
+    img.convert("RGB").save(out, format="PNG", optimize=True)
+    return out.getvalue()
