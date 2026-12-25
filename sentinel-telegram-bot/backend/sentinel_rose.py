@@ -527,3 +527,74 @@ class SentinelRoseHandlers:
                 return
             lines = "\n".join(f"• <code>{x['trigger_word']}</code>" for x in rows)
             await message.reply(f"💬 <b>Active Group Filters:</b>\n{lines}", parse_mode="HTML")
+
+        # ===== PURGE & DELETE (/del, /purge, /spurge) =====
+        @r.message(Command("del"), grp)
+        async def cmd_del(message: Message, bot: Bot):
+            if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
+                return
+            if not message.reply_to_message:
+                await message.reply("Reply to a message with <code>/del</code> to delete it.", parse_mode="HTML")
+                return
+            for mid in (message.reply_to_message.message_id, message.message_id):
+                try:
+                    await bot.delete_message(message.chat.id, mid)
+                except Exception:
+                    pass
+
+        @r.message(Command("purge", "spurge"), grp)
+        async def cmd_purge(message: Message, bot: Bot):
+            import asyncio
+
+            if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
+                return
+
+            parts = (message.text or "").split()
+            silent = parts[0].lower().startswith("/spurge")
+            count = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+
+            end_id = message.message_id
+            if message.reply_to_message:
+                start_id = message.reply_to_message.message_id
+                if count:
+                    ids = list(range(start_id, min(end_id, start_id + count))) + [end_id]
+                else:
+                    ids = list(range(start_id, end_id + 1))
+            elif count:
+                ids = list(range(max(1, end_id - count), end_id + 1))
+            else:
+                await message.reply(
+                    "Reply to a message with <code>/purge</code>, or pass a number like <code>/purge 20</code>.",
+                    parse_mode="HTML",
+                )
+                return
+
+            # Deduplicate and cap at 500 messages per run
+            ids = sorted(set(ids))[-500:]
+            chat_id = message.chat.id
+
+            for i in range(0, len(ids), 100):
+                chunk = ids[i : i + 100]
+                try:
+                    await bot.delete_messages(chat_id, chunk)
+                except Exception:
+                    for mid in chunk:
+                        try:
+                            await bot.delete_message(chat_id, mid)
+                        except Exception:
+                            pass
+
+            if not silent:
+                try:
+                    notice = await bot.send_message(chat_id, "🧹 Purge complete.")
+
+                    async def _cleanup(msg: Message):
+                        await asyncio.sleep(3)
+                        try:
+                            await msg.delete()
+                        except Exception:
+                            pass
+
+                    asyncio.create_task(_cleanup(notice))
+                except Exception:
+                    pass
