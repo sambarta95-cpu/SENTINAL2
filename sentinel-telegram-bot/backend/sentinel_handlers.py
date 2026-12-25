@@ -13,7 +13,7 @@ from aiogram.types import (
     InputMediaPhoto,
     Message,
 )
-from sentinel_cards import render_leaderboard_card, render_rank_card
+from sentinel_cards import CARD_TEMPLATES, render_leaderboard_card, render_rank_card
 from sentinel_db import SentinelDB
 from sentinel_gemini import SentinelAI, detect_language_offline
 
@@ -33,7 +33,6 @@ class SentinelFeatureHandlers:
         self._card_cache: dict[tuple[int, str], tuple[float, bytes]] = {}
         self._register()
 
-    # ---------- EXEMPTION CHECK (Feature #1) ----------
     async def is_admin_or_authorized(self, bot: Bot, chat_id: int, user_id: int) -> bool:
         if user_id in self.authorized_ids:
             return True
@@ -44,12 +43,10 @@ class SentinelFeatureHandlers:
             return False
 
     async def is_exempt_from_moderation(self, bot: Bot, chat_id: int, user_id: int) -> bool:
-        """True for Sentinel-authorized users, group admins/mods with rights, and /approve members."""
         if await self.is_admin_or_authorized(bot, chat_id, user_id):
             return True
         return await self.db.is_approved(chat_id, user_id)
 
-    # ---------- AVATAR & CARD HELPERS ----------
     async def _fetch_avatar(self, bot: Bot, user_id: int) -> Optional[bytes]:
         now = time.time()
         cached = self._avatar_cache.get(user_id)
@@ -79,6 +76,36 @@ class SentinelFeatureHandlers:
         ]
         return InlineKeyboardMarkup(inline_keyboard=[buttons[:3], buttons[3:]])
 
+    def _card_customizer_keyboard(self, owner_uid: int, prefs: dict[str, str]) -> InlineKeyboardMarkup:
+        cur_tpl = prefs.get("template", "cyber_teal")
+        cur_shape = prefs.get("avatar_shape", "rounded")
+        tpl_items = list(CARD_TEMPLATES.items())
+        row1 = [
+            InlineKeyboardButton(
+                text=("✓ " if k == cur_tpl else "") + v["label"],
+                callback_data=f"scard:{owner_uid}:tpl:{k}",
+            )
+            for k, v in tpl_items[:3]
+        ]
+        row2 = [
+            InlineKeyboardButton(
+                text=("✓ " if k == cur_tpl else "") + v["label"],
+                callback_data=f"scard:{owner_uid}:tpl:{k}",
+            )
+            for k, v in tpl_items[3:6]
+        ]
+        row3 = [
+            InlineKeyboardButton(
+                text=("✓ " if cur_shape == "rounded" else "") + "Rounded Avatar",
+                callback_data=f"scard:{owner_uid}:shape:rounded",
+            ),
+            InlineKeyboardButton(
+                text=("✓ " if cur_shape == "circle" else "") + "Circle Avatar",
+                callback_data=f"scard:{owner_uid}:shape:circle",
+            ),
+        ]
+        return InlineKeyboardMarkup(inline_keyboard=[row1, row2, row3])
+
     async def _build_board_image(self, bot: Bot, chat_id: int, chat_title: str, period: str) -> bytes:
         now = time.time()
         key = (chat_id, period)
@@ -106,12 +133,12 @@ class SentinelFeatureHandlers:
             return "audio"
         return "text"
 
-    # ---------- REGISTER ROUTES ----------
     def _register(self) -> None:
         r = self.router
+        grp = F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP})
 
         # /approve & /unapprove
-        @r.message(Command("approve"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("approve"), grp)
         async def cmd_approve(message: Message, bot: Bot):
             if not message.from_user or not await self.is_admin_or_authorized(bot, message.chat.id, message.from_user.id):
                 return
@@ -120,9 +147,9 @@ class SentinelFeatureHandlers:
                 return
             target = message.reply_to_message.from_user
             await self.db.approve_user(message.chat.id, target.id, target.full_name, message.from_user.id)
-            await message.reply(f"✅ <b>{target.full_name}</b> is now approved and exempted from Sentinel moderation.", parse_mode="HTML")
+            await message.reply(f"✅ <b>{target.full_name}</b> is now approved and exempted from moderation.", parse_mode="HTML")
 
-        @r.message(Command("unapprove"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("unapprove"), grp)
         async def cmd_unapprove(message: Message, bot: Bot):
             if not message.from_user or not await self.is_admin_or_authorized(bot, message.chat.id, message.from_user.id):
                 return
@@ -131,10 +158,10 @@ class SentinelFeatureHandlers:
                 return
             target = message.reply_to_message.from_user
             await self.db.unapprove_user(message.chat.id, target.id)
-            await message.reply(f"🚫 Removed <b>{target.full_name}</b> from Sentinel's approved list.", parse_mode="HTML")
+            await message.reply(f"🚫 Removed <b>{target.full_name}</b> from the approved list.", parse_mode="HTML")
 
-        # /ignore & /unignore (for userbots / music assistants)
-        @r.message(Command("ignore"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        # /ignore & /unignore
+        @r.message(Command("ignore"), grp)
         async def cmd_ignore(message: Message, bot: Bot):
             if not message.from_user or not await self.is_admin_or_authorized(bot, message.chat.id, message.from_user.id):
                 return
@@ -145,7 +172,7 @@ class SentinelFeatureHandlers:
             await self.db.ignore_user(message.chat.id, target.id, target.full_name, message.from_user.id)
             await message.reply(f"🤖 <b>{target.full_name}</b> is now excluded from all stats and leaderboards.", parse_mode="HTML")
 
-        @r.message(Command("unignore"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("unignore"), grp)
         async def cmd_unignore(message: Message, bot: Bot):
             if not message.from_user or not await self.is_admin_or_authorized(bot, message.chat.id, message.from_user.id):
                 return
@@ -156,7 +183,7 @@ class SentinelFeatureHandlers:
             await message.reply(f"✅ <b>{target.full_name}</b> will be counted in stats again.", parse_mode="HTML")
 
         # /setstats <messages> [rep]
-        @r.message(Command("setstats"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("setstats"), grp)
         async def cmd_setstats(message: Message, bot: Bot):
             if not message.from_user or not await self.is_admin_or_authorized(bot, message.chat.id, message.from_user.id):
                 return
@@ -172,10 +199,14 @@ class SentinelFeatureHandlers:
             target = message.reply_to_message.from_user
             await self.db.set_legacy_stats(message.chat.id, target.id, target.full_name, target.username or "", msgs, rep)
             self._card_cache.clear()
-            await message.reply(f"✅ Updated legacy stats for <b>{target.full_name}</b> (Messages: {msgs:,}" + (f", Rep: {rep:,})" if rep is not None else ")"), parse_mode="HTML")
+            await message.reply(
+                f"✅ Updated stats for <b>{target.full_name}</b> (Messages: {msgs:,}"
+                + (f", Rep: {rep:,})" if rep is not None else ")"),
+                parse_mode="HTML",
+            )
 
         # /rep
-        @r.message(Command("rep"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("rep"), grp)
         async def cmd_rep(message: Message):
             if not message.from_user or message.from_user.is_bot:
                 return
@@ -183,11 +214,7 @@ class SentinelFeatureHandlers:
                 await message.reply("Reply to a member's message with /rep to give them +1 reputation.")
                 return
             target = message.reply_to_message.from_user
-            if target.is_bot:
-                await message.reply("Bots cannot receive reputation.")
-                return
-            if target.id == message.from_user.id:
-                await message.reply("You cannot give reputation to yourself.")
+            if target.is_bot or target.id == message.from_user.id:
                 return
             ok, new_rep, wait_mins = await self.db.give_rep(
                 message.chat.id, message.from_user.id, target.id, target.full_name, target.username or ""
@@ -198,7 +225,7 @@ class SentinelFeatureHandlers:
             self._card_cache.pop((message.chat.id, "rep"), None)
             await message.reply(f"⚡ <b>+1 Rep</b> to <b>{target.full_name}</b>! Total Rep: <b>{new_rep:,}</b>", parse_mode="HTML")
 
-        # Leaderboard commands: /lb, /daily, /weekly, /monthly, /replist, and "rep list"
+        # Leaderboards
         async def _send_board(message: Message, bot: Bot, period: str):
             png = await self._build_board_image(bot, message.chat.id, message.chat.title or "Group", period)
             await message.reply_photo(
@@ -206,31 +233,30 @@ class SentinelFeatureHandlers:
                 reply_markup=self._board_keyboard(period),
             )
 
-        @r.message(Command("lb"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("lb"), grp)
         async def cmd_lb(message: Message, bot: Bot):
             await _send_board(message, bot, "all")
 
-        @r.message(Command("daily"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("daily"), grp)
         async def cmd_daily(message: Message, bot: Bot):
             await _send_board(message, bot, "daily")
 
-        @r.message(Command("weekly"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("weekly"), grp)
         async def cmd_weekly(message: Message, bot: Bot):
             await _send_board(message, bot, "weekly")
 
-        @r.message(Command("monthly"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("monthly"), grp)
         async def cmd_monthly(message: Message, bot: Bot):
             await _send_board(message, bot, "monthly")
 
-        @r.message(Command("replist"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(Command("replist"), grp)
         async def cmd_replist(message: Message, bot: Bot):
             await _send_board(message, bot, "rep")
 
-        @r.message(F.text.lower().in_({"rep list", "replist"}), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        @r.message(F.text.lower().in_({"rep list", "replist"}), grp)
         async def txt_replist(message: Message, bot: Bot):
             await _send_board(message, bot, "rep")
 
-        # Inline switcher callback
         @r.callback_query(F.data.startswith("slb:"))
         async def cb_switch_board(callback: CallbackQuery, bot: Bot):
             if not callback.message:
@@ -246,8 +272,8 @@ class SentinelFeatureHandlers:
                 pass
             await callback.answer()
 
-        # /rank
-        @r.message(Command("rank"), F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}))
+        # /rank (uses member's saved card theme & avatar shape)
+        @r.message(Command("rank"), grp)
         async def cmd_rank(message: Message, bot: Bot):
             target = (
                 message.reply_to_message.from_user
@@ -260,52 +286,78 @@ class SentinelFeatureHandlers:
             if not rank_data:
                 await message.reply("No stats recorded for this member yet.")
                 return
+            prefs = await self.db.get_card_prefs(target.id)
             av = await self._fetch_avatar(bot, target.id)
-            png = render_rank_card(rank_data, message.chat.title or "Group", av)
+            png = render_rank_card(rank_data, message.chat.title or "Group", av, prefs=prefs)
             await message.reply_photo(photo=BufferedInputFile(png, filename="sentinel_rank.png"))
 
-    # ---------- CALL THIS FROM YOUR LIVE GROUP MESSAGE HANDLER ----------
-    async def process_group_message(self, message: Message, bot: Bot) -> dict:
-        """
-        1) Skips bots, channels, and /ignore accounts.
-        2) Counts member text, photos, stickers, GIFs, videos, and audio.
-        3) Returns {"exempt": bool, "analysis": dict} so your main bot skips warnings/mutes when exempt=True.
-        """
-        if message.sender_chat or not message.from_user or message.from_user.is_bot:
-            return {"counted": False, "exempt": True, "analysis": None}
+        # /card — interactive rank card customizer for every member
+        @r.message(Command("card"), grp)
+        async def cmd_card(message: Message, bot: Bot):
+            if not message.from_user or message.from_user.is_bot:
+                return
+            uid = message.from_user.id
+            rank_data = await self.db.get_user_rank(message.chat.id, uid)
+            if not rank_data:
+                await message.reply("Send a message in the group first so Sentinel can generate your card!")
+                return
+            prefs = await self.db.get_card_prefs(uid)
+            av = await self._fetch_avatar(bot, uid)
+            png = render_rank_card(rank_data, message.chat.title or "Group", av, prefs=prefs)
+            await message.reply_photo(
+                photo=BufferedInputFile(png, filename="sentinel_card_preview.png"),
+                caption="🎨 <b>Customize Your Rank Card</b>\nTap a theme or avatar shape below.\nTip: Set a custom tagline with <code>/setbio Your Tagline</code> (or <code>/setbio clear</code>).",
+                parse_mode="HTML",
+                reply_markup=self._card_customizer_keyboard(uid, prefs),
+            )
 
-        chat_id = message.chat.id
-        user = message.from_user
-        if await self.db.is_ignored(chat_id, user.id):
-            return {"counted": False, "exempt": True, "analysis": None}
+        @r.callback_query(F.data.startswith("scard:"))
+        async def cb_customize_card(callback: CallbackQuery, bot: Bot):
+            if not callback.message or not callback.from_user:
+                return
+            parts = callback.data.split(":")
+            if len(parts) != 4:
+                await callback.answer()
+                return
+            owner_uid, kind, val = int(parts[1]), parts[2], parts[3]
+            if callback.from_user.id != owner_uid:
+                await callback.answer("Run /card yourself to customize your own card!", show_alert=True)
+                return
 
-        msg_type = self._classify_msg_type(message)
-        text = (message.text or message.caption or "").strip()
-        exempt = await self.is_exempt_from_moderation(bot, chat_id, user.id)
+            if kind == "tpl" and val in CARD_TEMPLATES:
+                prefs = await self.db.set_card_prefs(owner_uid, template=val)
+            elif kind == "shape" and val in {"rounded", "circle"}:
+                prefs = await self.db.set_card_prefs(owner_uid, avatar_shape=val)
+            else:
+                await callback.answer()
+                return
 
-        if exempt or not text:
-            analysis = {
-                "is_hate_speech": False,
-                "is_toxic": False,
-                "severity": "none",
-                "language": detect_language_offline(text) if text else msg_type.capitalize(),
-                "reason": "",
-            }
-        else:
-            analysis = await self.ai.analyze_message(text)
+            rank_data = await self.db.get_user_rank(callback.message.chat.id, owner_uid)
+            if rank_data:
+                av = await self._fetch_avatar(bot, owner_uid)
+                png = render_rank_card(rank_data, callback.message.chat.title or "Group", av, prefs=prefs)
+                try:
+                    await callback.message.edit_media(
+                        media=InputMediaPhoto(
+                            media=BufferedInputFile(png, filename="sentinel_card_preview.png"),
+                            caption="🎨 <b>Card Updated!</b> Tap another option or run <code>/setbio Your Tagline</code>.",
+                            parse_mode="HTML",
+                        ),
+                        reply_markup=self._card_customizer_keyboard(owner_uid, prefs),
+                    )
+                except Exception:
+                    pass
+            await callback.answer("Card style saved!")
 
-        is_hate = bool(analysis["is_hate_speech"])
-        is_warn = (not exempt) and (is_hate or analysis["severity"] in ("medium", "high"))
-
-        await self.db.record_live_message(
-            chat_id=chat_id,
-            user_id=user.id,
-            display_name=user.full_name,
-            username=user.username or "",
-            tg_message_id=message.message_id,
-            msg_type=msg_type,
-            language=analysis["language"],
-            is_hate_speech=is_hate,
-            is_warned=is_warn,
-        )
-        return {"counted": True, "exempt": exempt, "analysis": analysis, "should_warn": is_warn}
+        # /setbio <tagline | clear>
+        @r.message(Command("setbio"), grp)
+        async def cmd_setbio(message: Message):
+            if not message.from_user or message.from_user.is_bot:
+                return
+            parts = (message.text or "").split(maxsplit=1)
+            if len(parts) < 2 or not parts[1].strip():
+                await message.reply("Usage: <code>/setbio Your custom tagline</code> (or <code>/setbio clear</code>)", parse_mode="HTML")
+                return
+            bio = "" if parts[1].strip().lower() == "clear" else parts[1].strip()[:38]
+            await self.db.set_card_prefs(message.from_user.id, tagline=bio)
+            await message.reply("✅ Card tagline cleared." if not bio else f"✅ Card tagline saved: <b>{bio}</b>\nRun <code>/rank</code> to view it.", parse_mode="HTML")
