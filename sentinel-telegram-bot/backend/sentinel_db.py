@@ -5,7 +5,7 @@ import asyncpg
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# Progressive leveling curve (similar feel to Farada)
+
 def calc_level(total_messages: int) -> dict[str, int]:
     """Return level, progress within current level, needed for next level, and percentage."""
     level = 1
@@ -30,6 +30,8 @@ class SentinelDB:
         raw_url = database_url or os.getenv("DATABASE_URL", "")
         if raw_url.startswith("postgres://"):
             raw_url = raw_url.replace("postgres://", "postgresql://", 1)
+        if raw_url.startswith("postgresql+asyncpg://"):
+            raw_url = raw_url.replace("postgresql+asyncpg://", "postgresql://", 1)
         self.database_url = raw_url
         self.pool: Optional[asyncpg.Pool] = None
 
@@ -105,7 +107,262 @@ class SentinelDB:
                     last_given_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     PRIMARY KEY (chat_id, giver_id)
                 );
+
+                -- Per-member customizable card settings
+                CREATE TABLE IF NOT EXISTS sentinel_card_prefs (
+                    user_id BIGINT PRIMARY KEY,
+                    template TEXT NOT NULL DEFAULT 'cyber_teal',
+                    avatar_shape TEXT NOT NULL DEFAULT 'rounded',
+                    tagline TEXT NOT NULL DEFAULT '',
+                    updated_at TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                -- Per-chat moderation toggles (AI abusive-language moderation OFF by default)
+                CREATE TABLE IF NOT EXISTS sentinel_chat_settings (
+                    chat_id BIGINT PRIMARY KEY,
+                    ai_mod_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                    blacklist_mode TEXT NOT NULL DEFAULT 'delete',
+                    warn_limit INTEGER NOT NULL DEFAULT 3,
+                    updated_at TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                -- Owner-approved admins allowed to use Rose-style commands
+                CREATE TABLE IF NOT EXISTS sentinel_rose_admins (
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    display_name TEXT DEFAULT '',
+                    granted_by BIGINT,
+                    granted_at TIMESTAMPTZ DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, user_id)
+                );
+
+                -- Federation bans (applies across every group Sentinel manages)
+                CREATE TABLE IF NOT EXISTS sentinel_fbans (
+                    user_id BIGINT PRIMARY KEY,
+                    display_name TEXT DEFAULT '',
+                    reason TEXT DEFAULT 'Federated ban',
+                    banned_by BIGINT,
+                    banned_at TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                -- Blacklisted words per chat
+                CREATE TABLE IF NOT EXISTS sentinel_blacklist (
+                    chat_id BIGINT NOT NULL,
+                    word TEXT NOT NULL,
+                    added_by BIGINT,
+                    added_at TIMESTAMPTZ DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, word)
+                );
+
+                -- Custom auto-reply filters per chat
+                CREATE TABLE IF NOT EXISTS sentinel_filters (
+                    chat_id BIGINT NOT NULL,
+                    trigger_word TEXT NOT NULL,
+                    reply_text TEXT NOT NULL,
+                    added_by BIGINT,
+                    added_at TIMESTAMPTZ DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, trigger_word)
+                );
+
+                -- Manual admin warns
+                CREATE TABLE IF NOT EXISTS sentinel_warns (
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    count INTEGER NOT NULL DEFAULT 0,
+                    last_reason TEXT DEFAULT '',
+                    updated_at TIMESTAMPTZ DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, user_id)
+                );
             """)
+
+    # ---------- CARD CUSTOMIZATION ----------
+    async def get_card_prefs(self, user_id: int) -> dict[str, str]:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT template, avatar_shape, tagline FROM sentinel_card_prefs WHERE user_id=$1",
+                user_id,
+            )
+            if not row:
+                return {"template": "cyber_teal", "avatar_shape": "rounded", "tagline": ""}
+            return dict(row)
+
+    async def set_card_prefs(
+        self,
+        user_id: int,
+        template: Optional[str] = None,
+        avatar_shape: Optional[str] = None,
+        tagline: Optional[str] = None,
+    ) -> dict[str, str]:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow("""
+                INSERT INTO sentinel_card_prefs (user_id, template, avatar_shape, tagline, updated_at)
+                VALUES ($1, COALESCE($2, 'cyber_teal'), COALESCE($3, 'rounded'), COALESCE($4, ''), NOW())
+                ON CONFLICT (user_id) DO UPDATE SET
+                    template = COALESCE($2, sentinel_card_prefs.template),
+                    avatar_shape = COALESCE($3, sentinel_card_prefs.avatar_shape),
+                    tagline = COALESCE($4, sentinel_card_prefs.tagline),
+                    updated_at = NOW()
+                RETURNING template, avatar_shape, tagline
+            """, user_id, template, avatar_shape, tagline)
+            return dict(row)
+
+    # ---------- CHAT SETTINGS (AI MOD TOGGLE & BLACKLIST MODE) ----------
+    async def get_chat_settings(self, chat_id: int) -> dict[str, Any]:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT ai_mod_enabled, blacklist_mode, warn_limit FROM sentinel_chat_settings WHERE chat_id=$1",
+                chat_id,
+            )
+            if not row:
+                return {"ai_mod_enabled": False, "blacklist_mode": "delete", "warn_limit": 3}
+            return dict(row)
+
+    async def update_chat_settings(
+        self,
+        chat_id: int,
+        ai_mod_enabled: Optional[bool] = None,
+        blacklist_mode: Optional[str] = None,
+        warn_limit: Optional[int] = None,
+    ) -> dict[str, Any]:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow("""
+                INSERT INTO sentinel_chat_settings (chat_id, ai_mod_enabled, blacklist_mode, warn_limit, updated_at)
+                VALUES ($1, COALESCE($2, FALSE), COALESCE($3, 'delete'), COALESCE($4, 3), NOW())
+                ON CONFLICT (chat_id) DO UPDATE SET
+                    ai_mod_enabled = COALESCE($2, sentinel_chat_settings.ai_mod_enabled),
+                    blacklist_mode = COALESCE($3, sentinel_chat_settings.blacklist_mode),
+                    warn_limit = COALESCE($4, sentinel_chat_settings.warn_limit),
+                    updated_at = NOW()
+                RETURNING ai_mod_enabled, blacklist_mode, warn_limit
+            """, chat_id, ai_mod_enabled, blacklist_mode, warn_limit)
+            return dict(row)
+
+    # ---------- OWNER-APPROVED ROSE ADMINS ----------
+    async def grant_rose_admin(self, chat_id: int, user_id: int, display_name: str, granted_by: int) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute("""
+                INSERT INTO sentinel_rose_admins (chat_id, user_id, display_name, granted_by)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (chat_id, user_id) DO UPDATE SET
+                    display_name = EXCLUDED.display_name, granted_by = EXCLUDED.granted_by, granted_at = NOW()
+            """, chat_id, user_id, display_name, granted_by)
+
+    async def revoke_rose_admin(self, chat_id: int, user_id: int) -> bool:
+        async with self.pool.acquire() as conn:
+            res = await conn.execute(
+                "DELETE FROM sentinel_rose_admins WHERE chat_id=$1 AND user_id=$2", chat_id, user_id
+            )
+            return res.endswith("1")
+
+    async def is_rose_admin(self, chat_id: int, user_id: int) -> bool:
+        async with self.pool.acquire() as conn:
+            val = await conn.fetchval(
+                "SELECT 1 FROM sentinel_rose_admins WHERE chat_id=$1 AND user_id=$2", chat_id, user_id
+            )
+            return val is not None
+
+    async def list_rose_admins(self, chat_id: int) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT user_id, display_name, granted_at FROM sentinel_rose_admins WHERE chat_id=$1 ORDER BY granted_at DESC",
+                chat_id,
+            )
+            return [dict(r) for r in rows]
+
+    # ---------- FEDERATION BANS (/fban) ----------
+    async def add_fban(self, user_id: int, display_name: str, reason: str, banned_by: int) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute("""
+                INSERT INTO sentinel_fbans (user_id, display_name, reason, banned_by, banned_at)
+                VALUES ($1, $2, $3, $4, NOW())
+                ON CONFLICT (user_id) DO UPDATE SET
+                    display_name = EXCLUDED.display_name, reason = EXCLUDED.reason, banned_by = EXCLUDED.banned_by, banned_at = NOW()
+            """, user_id, display_name, reason or "Federated ban", banned_by)
+
+    async def remove_fban(self, user_id: int) -> bool:
+        async with self.pool.acquire() as conn:
+            res = await conn.execute("DELETE FROM sentinel_fbans WHERE user_id=$1", user_id)
+            return res.endswith("1")
+
+    async def get_fban(self, user_id: int) -> Optional[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT * FROM sentinel_fbans WHERE user_id=$1", user_id)
+            return dict(row) if row else None
+
+    async def list_fbans(self, limit: int = 30) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT user_id, display_name, reason, banned_at FROM sentinel_fbans ORDER BY banned_at DESC LIMIT $1",
+                limit,
+            )
+            return [dict(r) for r in rows]
+
+    # ---------- WORD BLACKLIST ----------
+    async def add_blacklist_word(self, chat_id: int, word: str, added_by: int) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute("""
+                INSERT INTO sentinel_blacklist (chat_id, word, added_by)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (chat_id, word) DO NOTHING
+            """, chat_id, word.lower().strip(), added_by)
+
+    async def remove_blacklist_word(self, chat_id: int, word: str) -> bool:
+        async with self.pool.acquire() as conn:
+            res = await conn.execute(
+                "DELETE FROM sentinel_blacklist WHERE chat_id=$1 AND word=$2", chat_id, word.lower().strip()
+            )
+            return res.endswith("1")
+
+    async def list_blacklist_words(self, chat_id: int) -> list[str]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT word FROM sentinel_blacklist WHERE chat_id=$1 ORDER BY word ASC", chat_id
+            )
+            return [r["word"] for r in rows]
+
+    # ---------- CUSTOM WORD FILTERS (/filter) ----------
+    async def add_filter(self, chat_id: int, trigger_word: str, reply_text: str, added_by: int) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute("""
+                INSERT INTO sentinel_filters (chat_id, trigger_word, reply_text, added_by)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (chat_id, trigger_word) DO UPDATE SET
+                    reply_text = EXCLUDED.reply_text, added_by = EXCLUDED.added_by, added_at = NOW()
+            """, chat_id, trigger_word.lower().strip(), reply_text, added_by)
+
+    async def remove_filter(self, chat_id: int, trigger_word: str) -> bool:
+        async with self.pool.acquire() as conn:
+            res = await conn.execute(
+                "DELETE FROM sentinel_filters WHERE chat_id=$1 AND trigger_word=$2",
+                chat_id, trigger_word.lower().strip(),
+            )
+            return res.endswith("1")
+
+    async def list_filters(self, chat_id: int) -> list[dict[str, str]]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT trigger_word, reply_text FROM sentinel_filters WHERE chat_id=$1 ORDER BY trigger_word ASC",
+                chat_id,
+            )
+            return [dict(r) for r in rows]
+
+    # ---------- MANUAL WARNS (/warn) ----------
+    async def add_manual_warn(self, chat_id: int, user_id: int, reason: str) -> int:
+        async with self.pool.acquire() as conn:
+            val = await conn.fetchval("""
+                INSERT INTO sentinel_warns (chat_id, user_id, count, last_reason, updated_at)
+                VALUES ($1, $2, 1, $3, NOW())
+                ON CONFLICT (chat_id, user_id) DO UPDATE SET
+                    count = sentinel_warns.count + 1,
+                    last_reason = EXCLUDED.last_reason,
+                    updated_at = NOW()
+                RETURNING count
+            """, chat_id, user_id, reason or "")
+            return int(val)
+
+    async def reset_manual_warns(self, chat_id: int, user_id: int) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute("DELETE FROM sentinel_warns WHERE chat_id=$1 AND user_id=$2", chat_id, user_id)
 
     # ---------- WHITELIST (/approve) & USERBOT IGNORE (/ignore) ----------
     async def approve_user(self, chat_id: int, user_id: int, display_name: str, approved_by: int) -> None:
@@ -211,7 +468,6 @@ class SentinelDB:
         target_username: str,
         cooldown_hours: int = 6,
     ) -> tuple[bool, int, int]:
-        """Returns (success, new_total_rep, minutes_remaining_if_cooldown)."""
         now = datetime.now(timezone.utc)
         async with self.pool.acquire() as conn:
             last_given = await conn.fetchval(
@@ -348,7 +604,12 @@ class SentinelDB:
             """, chat_id, user_id)
             if not row:
                 return None
+            global_msgs = await conn.fetchval(
+                "SELECT COALESCE(SUM(legacy_messages + live_messages), 0) FROM sentinel_members WHERE user_id=$1",
+                user_id,
+            )
             data = dict(row)
+            data["global_messages"] = int(global_msgs or data["total_messages"])
             data.update(calc_level(data["total_messages"]))
             return data
 
