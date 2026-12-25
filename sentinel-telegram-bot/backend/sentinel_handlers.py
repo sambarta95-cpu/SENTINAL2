@@ -77,8 +77,8 @@ class SentinelFeatureHandlers:
         return InlineKeyboardMarkup(inline_keyboard=[buttons[:3], buttons[3:]])
 
     def _card_customizer_keyboard(self, owner_uid: int, prefs: dict[str, str]) -> InlineKeyboardMarkup:
-        cur_tpl = prefs.get("template", "cyber_teal")
-        cur_shape = prefs.get("avatar_shape", "rounded")
+        cur_tpl = prefs.get("template", "midnight_violet")
+        cur_shape = prefs.get("avatar_shape", "circle")
         tpl_items = list(CARD_TEMPLATES.items())
         row1 = [
             InlineKeyboardButton(
