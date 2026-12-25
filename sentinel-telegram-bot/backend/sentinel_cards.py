@@ -1,78 +1,67 @@
 import io
+import math
 import os
 import unicodedata
 from typing import Any, Optional
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-# 6 Built-in Rank Card Templates (users pick via /card)
+# 6 Built-in Rank Card Templates (Midnight Violet is the default)
 CARD_TEMPLATES: dict[str, dict[str, Any]] = {
-    "cyber_teal": {
-        "label": "Cyber Teal",
-        "bg_top": (10, 20, 26),
-        "bg_bot": (15, 42, 52),
-        "accent": (36, 198, 245),
-        "accent2": (14, 165, 233),
-        "pill_bg": (28, 102, 124, 155),
-        "track_bg": (26, 74, 90, 175),
-        "glow": (20, 165, 210),
-    },
     "midnight_violet": {
         "label": "Midnight Violet",
-        "bg_top": (15, 11, 28),
-        "bg_bot": (34, 21, 64),
-        "accent": (168, 128, 255),
+        "bg_top": (7, 6, 14),
+        "bg_bot": (18, 12, 34),
+        "accent": (176, 114, 255),
         "accent2": (124, 58, 237),
-        "pill_bg": (78, 48, 138, 155),
-        "track_bg": (56, 36, 102, 175),
-        "glow": (139, 92, 246),
+        "glow": (147, 74, 255),
+    },
+    "cyber_teal": {
+        "label": "Cyber Teal",
+        "bg_top": (6, 13, 18),
+        "bg_bot": (12, 32, 42),
+        "accent": (56, 212, 255),
+        "accent2": (14, 165, 233),
+        "glow": (34, 197, 245),
     },
     "crimson_ops": {
         "label": "Crimson Ops",
-        "bg_top": (22, 10, 14),
-        "bg_bot": (48, 16, 26),
-        "accent": (251, 92, 118),
+        "bg_top": (14, 6, 10),
+        "bg_bot": (36, 11, 20),
+        "accent": (251, 98, 128),
         "accent2": (225, 29, 72),
-        "pill_bg": (124, 34, 54, 155),
-        "track_bg": (88, 26, 40, 175),
         "glow": (244, 63, 94),
     },
     "emerald_matrix": {
         "label": "Emerald Matrix",
-        "bg_top": (8, 22, 18),
-        "bg_bot": (14, 48, 36),
-        "accent": (52, 211, 153),
+        "bg_top": (6, 14, 12),
+        "bg_bot": (11, 34, 26),
+        "accent": (52, 224, 162),
         "accent2": (16, 185, 129),
-        "pill_bg": (22, 102, 76, 155),
-        "track_bg": (20, 72, 56, 175),
         "glow": (16, 185, 129),
     },
     "gold_luxe": {
         "label": "Gold Luxe",
-        "bg_top": (20, 17, 11),
-        "bg_bot": (44, 34, 16),
-        "accent": (250, 204, 21),
+        "bg_top": (14, 11, 7),
+        "bg_bot": (34, 25, 12),
+        "accent": (252, 211, 77),
         "accent2": (217, 119, 6),
-        "pill_bg": (118, 86, 24, 155),
-        "track_bg": (82, 62, 22, 175),
         "glow": (234, 179, 8),
     },
     "sunset_rose": {
         "label": "Sunset Rose",
-        "bg_top": (22, 12, 28),
-        "bg_bot": (54, 22, 46),
+        "bg_top": (15, 7, 18),
+        "bg_bot": (40, 14, 34),
         "accent": (244, 114, 182),
-        "accent2": (251, 146, 60),
-        "pill_bg": (122, 44, 86, 155),
-        "track_bg": (86, 32, 66, 175),
+        "accent2": (219, 39, 119),
         "glow": (236, 72, 153),
     },
 }
 
 BOARD_THEMES = {
-    "all": {"accent": (36, 198, 245), "glow": (20, 145, 210), "title": "Leaderboard", "sub": "ALL-TIME TOP 10", "col": "MESSAGES"},
-    "daily": {"accent": (34, 211, 238), "glow": (14, 165, 233), "title": "Daily Board", "sub": "TODAY TOP 10 (IST)", "col": "TODAY"},
-    "weekly": {"accent": (168, 128, 255), "glow": (124, 58, 237), "title": "Weekly Board", "sub": "THIS WEEK TOP 10", "col": "WEEK"},
-    "monthly": {"accent": (250, 204, 21), "glow": (217, 119, 6), "title": "Monthly Board", "sub": "THIS MONTH TOP 10", "col": "MONTH"},
+    "all": {"accent": (176, 114, 255), "glow": (139, 92, 246), "title": "Leaderboard", "sub": "ALL-TIME TOP 10", "col": "MESSAGES"},
+    "daily": {"accent": (56, 212, 255), "glow": (14, 165, 233), "title": "Daily Board", "sub": "TODAY TOP 10 (IST)", "col": "TODAY"},
+    "weekly": {"accent": (176, 114, 255), "glow": (124, 58, 237), "title": "Weekly Board", "sub": "THIS WEEK TOP 10", "col": "WEEK"},
+    "monthly": {"accent": (252, 211, 77), "glow": (217, 119, 6), "title": "Monthly Board", "sub": "THIS MONTH TOP 10", "col": "MONTH"},
     "rep": {"accent": (244, 114, 182), "glow": (192, 38, 211), "title": "Rep Board", "sub": "REPUTATION TOP 10", "col": "REP"},
 }
 
@@ -104,7 +93,6 @@ def _discover_font(bold: bool) -> Optional[str]:
             _FONT_CACHE[key] = p
             return p
 
-    # Fallback scan anywhere under /usr/share/fonts
     if os.path.isdir("/usr/share/fonts"):
         found_any = None
         for root, _, files in os.walk("/usr/share/fonts"):
@@ -132,16 +120,47 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageF
     path = _discover_font(bold)
     if path:
         return ImageFont.truetype(path, size)
-    # Pillow 10.1+ supports scalable load_default(size=...) even with zero system fonts
     try:
         return ImageFont.load_default(size=size)
     except TypeError:
         return ImageFont.load_default()
 
 
+def _fit_font(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    max_w: int,
+    start_size: int,
+    min_size: int = 16,
+    bold: bool = True,
+) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    size = start_size
+    while size > min_size:
+        font = _load_font(size, bold=bold)
+        bb = draw.textbbox((0, 0), text, font=font)
+        if (bb[2] - bb[0]) <= max_w:
+            return font
+        size -= 2
+    return _load_font(min_size, bold=bold)
+
+
+def _draw_tracked_text(
+    draw: ImageDraw.ImageDraw,
+    x: int,
+    y: int,
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    fill: tuple[int, int, int, int],
+    tracking: int = 3,
+) -> None:
+    cx = float(x)
+    for ch in text:
+        draw.text((cx, y), ch, fill=fill, font=font, anchor="lm")
+        cx += draw.textlength(ch, font=font) + tracking
+
+
 def _clean_text(text: str, max_len: int = 24) -> str:
     norm = unicodedata.normalize("NFKC", text or "Member")
-    # Keep printable Latin/ASCII + basic punctuation so fonts never render tofu boxes
     cleaned = "".join(ch for ch in norm if 32 <= ord(ch) <= 126 or (0x00A0 <= ord(ch) <= 0x024F)).strip()
     if not cleaned:
         cleaned = "Member"
@@ -152,9 +171,9 @@ def _compact_num(n: int) -> str:
     n = int(n or 0)
     if n >= 1_000_000:
         return f"{n / 1_000_000:.1f}M"
-    if n >= 1_000:
+    if n >= 10_000:
         return f"{n / 1_000:.1f}k"
-    return str(n)
+    return f"{n:,}"
 
 
 def _glass_rect(
@@ -165,20 +184,73 @@ def _glass_rect(
     outline: Optional[tuple[int, int, int, int]] = None,
     width: int = 1,
 ) -> Image.Image:
-    """True RGBA composited rounded rectangle (never creates opaque white artifacts)."""
     layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     d.rounded_rectangle(xy, radius=radius, fill=fill, outline=outline, width=width)
     return Image.alpha_composite(base, layer)
 
 
-def _make_bg(
+def _draw_star_4pt(
+    draw: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    r: float,
+    fill: tuple[int, int, int, int],
+    inner_ratio: float = 0.27,
+) -> None:
+    ir = r * inner_ratio
+    pts = [
+        (cx, cy - r),
+        (cx + ir, cy - ir),
+        (cx + r, cy),
+        (cx + ir, cy + ir),
+        (cx, cy + r),
+        (cx - ir, cy + ir),
+        (cx - r, cy),
+        (cx - ir, cy - ir),
+    ]
+    draw.polygon(pts, fill=fill)
+
+
+def _draw_crown_vector(
+    draw: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    scale: float,
+    fill: tuple[int, int, int, int],
+) -> None:
+    # Classic 3-peak royal crown centered at (cx, cy)
+    w = 18 * scale
+    h = 13 * scale
+    pts = [
+        (cx - w * 0.78, cy + h * 0.65),
+        (cx - w, cy - h * 0.38),
+        (cx - w * 0.42, cy + h * 0.08),
+        (cx, cy - h * 0.72),
+        (cx + w * 0.42, cy + h * 0.08),
+        (cx + w, cy - h * 0.38),
+        (cx + w * 0.78, cy + h * 0.65),
+    ]
+    draw.polygon(pts, fill=fill)
+    # Peak jewels
+    jr = max(2.0, 2.2 * scale)
+    for px, py in ((cx - w, cy - h * 0.46), (cx, cy - h * 0.80), (cx + w, cy - h * 0.46)):
+        draw.ellipse([px - jr, py - jr, px + jr, py + jr], fill=fill)
+    # Bottom band
+    draw.rounded_rectangle(
+        [cx - w * 0.78, cy + h * 0.74, cx + w * 0.78, cy + h * 1.02],
+        radius=max(1, int(1.5 * scale)),
+        fill=fill,
+    )
+
+
+def _make_cosmic_bg(
     w: int,
     h: int,
     top_rgb: tuple[int, int, int],
     bot_rgb: tuple[int, int, int],
     glow_rgb: tuple[int, int, int],
-    geometric: bool = True,
+    with_crown_watermark: bool = True,
 ) -> Image.Image:
     base = Image.new("RGBA", (w, h), (*top_rgb, 255))
     draw = ImageDraw.Draw(base)
@@ -189,39 +261,90 @@ def _make_bg(
         b = int(top_rgb[2] * (1 - t) + bot_rgb[2] * t)
         draw.line([(0, y), (w, y)], fill=(r, g, b, 255))
 
-    # Subtle geometric facets (like modern Telegram rank cards)
-    if geometric:
-        geo = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        gd = ImageDraw.Draw(geo)
-        gd.polygon([(0, h), (int(w * 0.36), int(h * 0.45)), (int(w * 0.58), h)], fill=(255, 255, 255, 8))
-        gd.polygon([(int(w * 0.48), 0), (w, int(h * 0.35)), (int(w * 0.82), h)], fill=(255, 255, 255, 7))
-        gd.polygon([(int(w * 0.12), 0), (int(w * 0.42), int(h * 0.52)), (0, int(h * 0.65))], fill=(0, 0, 0, 18))
-        base = Image.alpha_composite(base, geo)
+    # Ambient neon blooms (rendered at half-res for ultra-smooth fast blur)
+    bloom = Image.new("RGBA", (w // 2, h // 2), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(bloom)
+    bd.ellipse([-80, -70, 210, 200], fill=(*glow_rgb, 88))
+    bd.ellipse([w // 2 - 220, -60, w // 2 + 80, 190], fill=(*glow_rgb, 75))
+    bd.ellipse([w // 2 - 260, h // 2 - 170, w // 2 + 120, h // 2 + 110], fill=(*glow_rgb, 68))
+    bd.ellipse([-50, h // 2 - 120, 190, h // 2 + 90], fill=(*glow_rgb, 60))
+    bloom = bloom.filter(ImageFilter.GaussianBlur(42)).resize((w, h), Image.LANCZOS)
+    base = Image.alpha_composite(base, bloom)
 
-    # Ambient neon glow orbs
-    orbs = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    od = ImageDraw.Draw(orbs)
-    od.ellipse([-140, -140, 360, 320], fill=(*glow_rgb, 65))
-    od.ellipse([w - 380, h - 300, w + 140, h + 160], fill=(*glow_rgb, 55))
-    orbs = orbs.filter(ImageFilter.GaussianBlur(95))
-    return Image.alpha_composite(base, orbs)
+    # Sweeping translucent glass ribbons / arcs (like reference)
+    ribbons = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(ribbons)
+    # Upper-left sweeping glass wave
+    rd.ellipse([-260, -240, 620, 220], fill=(255, 255, 255, 11), outline=(255, 255, 255, 28), width=2)
+    # Large diagonal right-side glass dome
+    rd.ellipse([540, -140, 1280, 560], fill=(*glow_rgb, 14), outline=(235, 220, 255, 42), width=2)
+    # Lower-right intersecting light arc
+    rd.ellipse([780, 120, 1460, 680], fill=(255, 255, 255, 10), outline=(255, 255, 255, 32), width=2)
+    base = Image.alpha_composite(base, ribbons)
+
+    # Faint rotated crown watermark on the right side
+    if with_crown_watermark:
+        wm = Image.new("RGBA", (320, 260), (0, 0, 0, 0))
+        wmd = ImageDraw.Draw(wm)
+        _draw_crown_vector(wmd, 160, 130, 5.2, (215, 195, 255, 17))
+        wm = wm.rotate(22, resample=Image.BICUBIC, expand=True)
+        base.alpha_composite(wm, (w - 430, 18))
+
+    # Crisp subtle sparkles
+    sp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    spd = ImageDraw.Draw(sp)
+    _draw_star_4pt(spd, 44, 58, 12, (255, 255, 255, 230))
+    _draw_star_4pt(spd, 616, 162, 6, (235, 220, 255, 175))
+    _draw_star_4pt(spd, 888, 198, 5, (235, 220, 255, 140))
+    base = Image.alpha_composite(base, sp)
+
+    return base
 
 
-def _make_avatar(
+def _make_avatar_with_orbit(
     avatar_bytes: Optional[bytes],
     name: str,
     size: int,
-    ring_rgb: tuple[int, int, int],
-    shape: str = "rounded",
+    accent: tuple[int, int, int],
+    glow: tuple[int, int, int],
+    shape: str = "circle",
 ) -> Image.Image:
-    pad = 4
-    canvas = Image.new("RGBA", (size + pad * 2, size + pad * 2), (0, 0, 0, 0))
+    """Returns a generous RGBA tile containing the avatar, glow halo, and tilted orbital ring."""
+    tile_w, tile_h = size + 120, size + 84
+    cx, cy = tile_w // 2, tile_h // 2
+    canvas = Image.new("RGBA", (tile_w, tile_h), (0, 0, 0, 0))
 
+    # 1. Soft neon glow behind avatar
+    halo = Image.new("RGBA", (tile_w, tile_h), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(halo)
+    r = size // 2 + 6
+    if shape == "circle":
+        hd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(*glow, 135))
+    else:
+        hd.rounded_rectangle([cx - r, cy - r, cx + r, cy + r], radius=28, fill=(*glow, 135))
+    halo = halo.filter(ImageFilter.GaussianBlur(18))
+    canvas = Image.alpha_composite(canvas, halo)
+
+    # 2. Tilted Saturn-like orbital ring (for circle shape)
+    if shape == "circle":
+        s = 2
+        ring_raw = Image.new("RGBA", (tile_w * s, tile_h * s), (0, 0, 0, 0))
+        rd = ImageDraw.Draw(ring_raw)
+        rx, ry = int((size * 0.88) * s), int((size * 0.25) * s)
+        rcx, rcy = (tile_w * s) // 2, (tile_h * s) // 2
+        rd.ellipse([rcx - rx, rcy - ry, rcx + rx, rcy + ry], outline=(*accent, 215), width=6)
+        rd.ellipse([rcx - rx + 2, rcy - ry + 2, rcx + rx - 2, rcy + ry - 2], outline=(250, 240, 255, 220), width=2)
+        ring_rot = ring_raw.rotate(36, resample=Image.BICUBIC)
+        ring_small = ring_rot.resize((tile_w, tile_h), Image.LANCZOS)
+        ring_glow = ring_small.filter(ImageFilter.GaussianBlur(5))
+        canvas = Image.alpha_composite(canvas, ring_glow)
+        canvas = Image.alpha_composite(canvas, ring_small)
+
+    # 3. Load and center-crop avatar image
     img = None
     if avatar_bytes:
         try:
             src = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
-            # Center-crop square before resize
             side = min(src.width, src.height)
             left = (src.width - side) // 2
             top = (src.height - side) // 2
@@ -230,41 +353,162 @@ def _make_avatar(
             img = None
 
     if img is None:
-        img = Image.new("RGBA", (size, size), (24, 38, 52, 255))
+        img = Image.new("RGBA", (size, size), (24, 18, 42, 255))
         d = ImageDraw.Draw(img)
         letter = (_clean_text(name, 2)[0] if name else "M").upper()
-        font = _load_font(int(size * 0.46), bold=True)
-        d.text((size // 2, size // 2), letter, fill=(235, 245, 255, 255), font=font, anchor="mm")
+        font = _load_font(int(size * 0.45), bold=True)
+        d.text((size // 2, size // 2), letter, fill=(245, 240, 255, 255), font=font, anchor="mm")
 
-    mask = Image.new("L", (size, size), 0)
-    md = ImageDraw.Draw(mask)
-    cd = ImageDraw.Draw(canvas)
+    # 4. Crisp 2x antialiased mask + border
+    s = 2
+    mask_hi = Image.new("L", (size * s, size * s), 0)
+    md = ImageDraw.Draw(mask_hi)
     if shape == "circle":
-        md.ellipse([0, 0, size - 1, size - 1], fill=255)
-        canvas.paste(img, (pad, pad), mask)
-        cd.ellipse([1, 1, size + pad * 2 - 2, size + pad * 2 - 2], outline=(*ring_rgb, 220), width=3)
+        md.ellipse([0, 0, size * s - 1, size * s - 1], fill=255)
     else:
-        rad = max(16, int(size * 0.20))
-        md.rounded_rectangle([0, 0, size - 1, size - 1], radius=rad, fill=255)
-        canvas.paste(img, (pad, pad), mask)
-        cd.rounded_rectangle([1, 1, size + pad * 2 - 2, size + pad * 2 - 2], radius=rad + 2, outline=(*ring_rgb, 150), width=2)
+        md.rounded_rectangle([0, 0, size * s - 1, size * s - 1], radius=int(size * 0.22 * s), fill=255)
+    mask = mask_hi.resize((size, size), Image.LANCZOS)
+
+    ax, ay = cx - size // 2, cy - size // 2
+    canvas.paste(img, (ax, ay), mask)
+
+    border_hi = Image.new("RGBA", (tile_w * s, tile_h * s), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(border_hi)
+    bx1, by1, bx2, by2 = ax * s, ay * s, (ax + size) * s, (ay + size) * s
+    if shape == "circle":
+        bd.ellipse([bx1 - 2, by1 - 2, bx2 + 2, by2 + 2], outline=(*accent, 235), width=7)
+        bd.ellipse([bx1 + 1, by1 + 1, bx2 - 1, by2 - 1], outline=(255, 255, 255, 200), width=2)
+    else:
+        rad = int(size * 0.22 * s)
+        bd.rounded_rectangle([bx1 - 2, by1 - 2, bx2 + 2, by2 + 2], radius=rad, outline=(*accent, 235), width=7)
+        bd.rounded_rectangle([bx1 + 1, by1 + 1, bx2 - 1, by2 - 1], radius=rad, outline=(255, 255, 255, 180), width=2)
+    canvas = Image.alpha_composite(canvas, border_hi.resize((tile_w, tile_h), Image.LANCZOS))
 
     return canvas
 
 
-def _draw_stat_icon(draw: ImageDraw.ImageDraw, kind: str, cx: int, cy: int, color: tuple[int, int, int, int]) -> None:
-    if kind == "rank":
-        # 3 ascending signal bars
-        draw.rounded_rectangle([cx - 12, cy + 2, cx - 6, cy + 12], radius=2, fill=color)
-        draw.rounded_rectangle([cx - 3, cy - 4, cx + 3, cy + 12], radius=2, fill=color)
-        draw.rounded_rectangle([cx + 6, cy - 11, cx + 12, cy + 12], radius=2, fill=color)
-    elif kind == "chat":
-        # Chat bubble
-        draw.rounded_rectangle([cx - 12, cy - 10, cx + 12, cy + 6], radius=4, fill=color)
-        draw.polygon([(cx - 6, cy + 5), (cx - 11, cy + 13), (cx + 1, cy + 5)], fill=color)
+def _make_chamfer_stat_card(
+    w: int,
+    h: int,
+    accent: tuple[int, int, int],
+    glow: tuple[int, int, int],
+    icon_kind: str,
+    label: str,
+    value: str,
+    highlight_left: bool = False,
+    slashes: int = 1,
+) -> Image.Image:
+    """2x-supersampled futuristic chamfered glass stat card with vector icon well & corner slashes."""
+    s = 2
+    sw, sh = w * s, h * s
+    pad = 12 * s
+    card = Image.new("RGBA", (sw + pad * 2, sh + pad * 2), (0, 0, 0, 0))
+
+    x1, y1 = pad, pad
+    x2, y2 = pad + sw, pad + sh
+    c_tl = 26 * s
+    c_br = 28 * s
+    c_tr = 16 * s
+    c_bl = 16 * s
+
+    poly = [
+        (x1 + c_tl, y1),
+        (x2 - c_tr, y1),
+        (x2, y1 + c_tr),
+        (x2, y2 - c_br),
+        (x2 - c_br, y2),
+        (x1 + c_bl, y2),
+        (x1, y2 - c_bl),
+        (x1, y1 + c_tl),
+    ]
+
+    # Soft outer glow under card
+    if highlight_left:
+        g_layer = Image.new("RGBA", card.size, (0, 0, 0, 0))
+        gd = ImageDraw.Draw(g_layer)
+        gd.ellipse([x1 - 24, y1 + sh // 3, x1 + sw // 2, y2 + 30], fill=(*glow, 95))
+        g_layer = g_layer.filter(ImageFilter.GaussianBlur(24))
+        card = Image.alpha_composite(card, g_layer)
+
+    # Frosted dark fill + subtle diagonal sheen clipped to chamfer polygon
+    mask = Image.new("L", card.size, 0)
+    ImageDraw.Draw(mask).polygon(poly, fill=255)
+
+    fill_layer = Image.new("RGBA", card.size, (0, 0, 0, 0))
+    fd = ImageDraw.Draw(fill_layer)
+    fd.polygon(poly, fill=(14, 11, 26, 200))
+    if highlight_left:
+        fd.ellipse([x1 - 60, y1 + 30, x1 + sw * 0.65, y2 + 90], fill=(*glow, 45))
+        fill_layer = fill_layer.filter(ImageFilter.GaussianBlur(14))
+        fd = ImageDraw.Draw(fill_layer)
+    # Subtle top-right diagonal glass sheen
+    fd.polygon([(x1 + sw * 0.55, y1), (x2, y1), (x2, y2), (x1 + sw * 0.35, y2)], fill=(255, 255, 255, 8))
+
+    # Diagonal tech slashes in bottom-right corner
+    slash_color = (*accent, 215) if highlight_left else (210, 205, 230, 170)
+    for k in range(slashes):
+        offset = k * (20 * s)
+        sx = x2 - offset
+        fd.polygon(
+            [
+                (sx - 34 * s, y2),
+                (sx - 22 * s, y2),
+                (sx + 6 * s, y2 - 28 * s),
+                (sx - 6 * s, y2 - 28 * s),
+            ],
+            fill=slash_color if k == 0 else (210, 205, 230, 105),
+        )
+
+    clipped = Image.new("RGBA", card.size, (0, 0, 0, 0))
+    clipped.paste(fill_layer, (0, 0), mask)
+    card = Image.alpha_composite(card, clipped)
+
+    # Crisp glass border + bright bottom-right accent edge
+    bd = ImageDraw.Draw(card)
+    outline_col = (*accent, 175) if highlight_left else (210, 200, 235, 95)
+    bd.polygon(poly, outline=outline_col, width=3)
+    # Bright top-left highlight edge
+    bd.line([(x1, y1 + c_tl), (x1 + c_tl, y1), (x1 + sw * 0.48, y1)], fill=(255, 255, 255, 130), width=2)
+
+    # Circular icon well on the left
+    icx = x1 + 60 * s
+    icy = y1 + sh // 2
+    ir = 35 * s
+    bd.ellipse([icx - ir, icy - ir, icx + ir, icy + ir], fill=(20, 16, 36, 225), outline=(230, 220, 255, 72), width=3)
+
+    # Crisp vector icon inside the well
+    icon_col = (*accent, 255) if icon_kind != "rep" else (245, 242, 255, 255)
+    if icon_kind == "rank":
+        # Vector Trophy
+        bd.chord([icx - 16 * s, icy - 22 * s, icx + 16 * s, icy + 8 * s], start=0, end=180, fill=icon_col)
+        bd.rectangle([icx - 16 * s, icy - 18 * s, icx + 16 * s, icy - 6 * s], fill=icon_col)
+        # Handles
+        bd.arc([icx - 24 * s, icy - 16 * s, icx - 10 * s, icy - 1 * s], start=90, end=270, fill=icon_col, width=4)
+        bd.arc([icx + 10 * s, icy - 16 * s, icx + 24 * s, icy - 1 * s], start=270, end=90, fill=icon_col, width=4)
+        # Stem & Base
+        bd.rectangle([icx - 4 * s, icy + 5 * s, icx + 4 * s, icy + 15 * s], fill=icon_col)
+        bd.rounded_rectangle([icx - 13 * s, icy + 14 * s, icx + 13 * s, icy + 20 * s], radius=4, fill=icon_col)
+    elif icon_kind == "chat":
+        # Vector Speech Bubble with 3 dots
+        bd.rounded_rectangle([icx - 19 * s, icy - 15 * s, icx + 19 * s, icy + 10 * s], radius=14, fill=icon_col)
+        bd.polygon([(icx - 11 * s, icy + 8 * s), (icx - 17 * s, icy + 20 * s), (icx - 1 * s, icy + 9 * s)], fill=icon_col)
+        for dx in (-9 * s, 0, 9 * s):
+            bd.ellipse([icx + dx - 4, icy - 2 * s - 4, icx + dx + 4, icy - 2 * s + 4], fill=(18, 14, 34, 255))
     else:
-        # Diamond / Rep emblem
-        draw.polygon([(cx, cy - 12), (cx + 11, cy), (cx, cy + 12), (cx - 11, cy)], fill=color)
+        # 4-Point Sparkle / Reputation Emblem
+        _draw_star_4pt(bd, icx, icy, 22 * s, icon_col, inner_ratio=0.30)
+
+    # Downsample crisp vector card to 1x, then draw razor-sharp text
+    small = card.resize((w + 24, h + 24), Image.LANCZOS)
+    td = ImageDraw.Draw(small)
+    tx = 12 + 110
+    max_tw = w - 126
+    f_lbl = _fit_font(td, label, max_tw, 19, min_size=14, bold=False)
+    f_val = _fit_font(td, value, max_tw, 33, min_size=20, bold=True)
+    td.text((tx, 12 + h // 2 - 20), label, fill=(185, 182, 208, 240), font=f_lbl, anchor="lm")
+    td.text((tx, 12 + h // 2 + 16), value, fill=(255, 255, 255, 255), font=f_val, anchor="lm")
+
+    return small
 
 
 def render_rank_card(
@@ -274,246 +518,22 @@ def render_rank_card(
     prefs: Optional[dict[str, Any]] = None,
 ) -> bytes:
     prefs = prefs or {}
-    tpl = CARD_TEMPLATES.get(prefs.get("template", "cyber_teal"), CARD_TEMPLATES["cyber_teal"])
-    shape = prefs.get("avatar_shape", "rounded")
+    tpl = CARD_TEMPLATES.get(prefs.get("template", "midnight_violet"), CARD_TEMPLATES["midnight_violet"])
+    shape = prefs.get("avatar_shape", "circle")
     tagline = (prefs.get("tagline") or "").strip()
 
     accent = tpl["accent"]
     accent2 = tpl["accent2"]
-    w, h = 1120, 490
-    img = _make_bg(w, h, tpl["bg_top"], tpl["bg_bot"], tpl["glow"], geometric=True)
+    glow = tpl["glow"]
 
-    # Subtle outer frame
-    img = _glass_rect(img, [14, 14, w - 14, h - 14], radius=28, fill=(0, 0, 0, 35), outline=(*accent, 75), width=2)
+    w, h = 1120, 500
+    img = _make_cosmic_bg(w, h, tpl["bg_top"], tpl["bg_bot"], glow, with_crown_watermark=True)
 
-    # Top-left Avatar (rounded square by default, matching reference)
-    av = _make_avatar(avatar_bytes, user["name"], 136, accent, shape=shape)
-    img.alpha_composite(av, (52, 46))
+    # 1. Avatar + Glowing Orbital Ring (top-left)
+    av_tile = _make_avatar_with_orbit(avatar_bytes, user["name"], 136, accent, glow, shape=shape)
+    img.alpha_composite(av_tile, (2, 2))
 
-    # Top-right subtle badge
-    badge_txt = "TOP #1" if user["rank"] == 1 else tpl["label"].upper()
-    badge_col = (250, 204, 21) if user["rank"] == 1 else accent
-    f_badge = _load_font(18, bold=True)
-    tmp_draw = ImageDraw.Draw(img)
-    bb = tmp_draw.textbbox((0, 0), badge_txt, font=f_badge)
-    bw = (bb[2] - bb[0]) + 32
-    img = _glass_rect(
-        img,
-        [w - 52 - bw, 50, w - 52, 86],
-        radius=18,
-        fill=(*badge_col, 42),
-        outline=(*badge_col, 165),
-        width=1,
-    )
-
-    draw = ImageDraw.Draw(img)
-    draw.text((w - 52 - bw // 2, 68), badge_txt, fill=(*badge_col, 255), font=f_badge, anchor="mm")
-
-    # Name, @handle, and optional custom tagline
-    f_name = _load_font(44, bold=True)
-    f_handle = _load_font(31, bold=True)
-    f_tag = _load_font(20, bold=False)
-
-    draw.text((224, 78), _clean_text(user["name"], 22), fill=(255, 255, 255, 255), font=f_name, anchor="lm")
-    handle = f"@{user['username']}" if user.get("username") else _clean_text(chat_title or "Group", 24)
-    draw.text((224, 128), _clean_text(handle, 26), fill=(*accent, 255), font=f_handle, anchor="lm")
-    sub_line = _clean_text(tagline, 38) if tagline else f"{_clean_text(chat_title or 'Group', 24)}  |  Sentinel Rank"
-    draw.text((224, 168), sub_line, fill=(175, 198, 210, 235), font=f_tag, anchor="lm")
-
-    # Level Heading + XP meta
-    f_lvl_lbl = _load_font(28, bold=True)
-    f_lvl_num = _load_font(30, bold=True)
-    f_meta = _load_font(20, bold=False)
-
-    lvl_prefix = "Current Level: "
-    draw.text((54, 232), lvl_prefix, fill=(242, 248, 252, 255), font=f_lvl_lbl, anchor="lm")
-    pb = draw.textbbox((0, 0), lvl_prefix, font=f_lvl_lbl)
-    draw.text((54 + (pb[2] - pb[0]) + 4, 232), str(user["level"]), fill=(*accent, 255), font=f_lvl_num, anchor="lm")
-
-    xp_txt = f"{user['current_xp']:,} / {user['needed_xp']:,} msgs ({user['percent']}%)"
-    draw.text((w - 54, 234), xp_txt, fill=(178, 200, 214, 230), font=f_meta, anchor="rm")
-
-    # Progress Bar Track
-    bx1, by1, bx2, by2 = 54, 266, w - 54, 306
-    bar_h = by2 - by1
-    img = _glass_rect(img, [bx1, by1, bx2, by2], radius=bar_h // 2, fill=tpl["track_bg"])
-
-    # Progress Bar Gradient Fill
-    usable_w = (bx2 - bx1) - 68
-    fill_w = max(bar_h, int(usable_w * (max(5, user["percent"]) / 100.0)))
-    fill_img = Image.new("RGBA", (fill_w, bar_h), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fill_img)
-    for x in range(fill_w):
-        t = x / max(1, fill_w - 1)
-        r = int(accent2[0] * (1 - t) + accent[0] * t)
-        g = int(accent2[1] * (1 - t) + accent[1] * t)
-        b = int(accent2[2] * (1 - t) + accent[2] * t)
-        fd.line([(x, 0), (x, bar_h)], fill=(r, g, b, 255))
-    fmask = Image.new("L", (fill_w, bar_h), 0)
-    ImageDraw.Draw(fmask).rounded_rectangle([0, 0, fill_w - 1, bar_h - 1], radius=bar_h // 2, fill=255)
-    img.paste(fill_img, (bx1, by1), fmask)
-
-    # Glowing Circular Knob on Progress Tip (matches reference)
-    knob_x = bx1 + fill_w - bar_h // 2
-    knob_y = (by1 + by2) // 2
-    knob_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    kd = ImageDraw.Draw(knob_layer)
-    kd.ellipse([knob_x - 24, knob_y - 24, knob_x + 24, knob_y + 24], fill=(*accent, 255))
-    img = Image.alpha_composite(img, knob_layer)
-
-    # Next level number inside right side of bar
-    draw = ImageDraw.Draw(img)
-    f_next = _load_font(26, bold=True)
-    draw.text((bx2 - 22, knob_y), str(user["level"] + 1), fill=(255, 255, 255, 255), font=f_next, anchor="rm")
-
-    # Bottom 3 Stat Capsules (Rank | Chat Message Count | Reputation)
-    cols = [
-        ("Rank", f"#{user['rank']}/{user['total_members']}", "rank"),
-        ("Chat Message Count", f"{_compact_num(user['total_messages'])} Messages", "chat"),
-        ("Reputation", f"{int(user.get('rep', 0)):,} Rep", "rep"),
-    ]
-    f_col_lbl = _load_font(23, bold=True)
-    f_col_val = _load_font(28, bold=True)
-
-    gap = 28
-    col_w = (w - 108 - gap * 2) // 3
-    pill_y1, pill_y2 = 382, 448
-    pill_cy = (pill_y1 + pill_y2) // 2
-
-    for i, (label, val, icon_kind) in enumerate(cols):
-        cx1 = 54 + i * (col_w + gap)
-        cx2 = cx1 + col_w
-        # Draw translucent pill
-        img = _glass_rect(img, [cx1, pill_y1, cx2, pill_y2], radius=33, fill=tpl["pill_bg"], outline=(*accent, 85), width=1)
-        # Bright accent circle icon badge on left
-        icon_cx = cx1 + 34
-        icon_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        idraw = ImageDraw.Draw(icon_layer)
-        idraw.ellipse([icon_cx - 24, pill_cy - 24, icon_cx + 24, pill_cy + 24], fill=(*accent, 255))
-        _draw_stat_icon(idraw, icon_kind, icon_cx, pill_cy, (12, 26, 36, 255))
-        img = Image.alpha_composite(img, icon_layer)
-
-        draw = ImageDraw.Draw(img)
-        draw.text((cx1 + 4, 354), label, fill=(242, 248, 252, 255), font=f_col_lbl, anchor="lm")
-        draw.text((cx1 + 72, pill_cy), val, fill=(255, 255, 255, 255), font=f_col_val, anchor="lm")
-
-    out = io.BytesIO()
-    img.convert("RGB").save(out, format="PNG", optimize=True)
-    return out.getvalue()
-
-
-def render_leaderboard_card(
-    period: str,
-    chat_title: str,
-    rows: list[dict[str, Any]],
-    avatars: dict[int, Optional[bytes]],
-) -> bytes:
-    theme = BOARD_THEMES.get(period, BOARD_THEMES["all"])
-    accent = theme["accent"]
-
-    visible_rows = rows[:10]
-    row_h = 90
-    row_count = max(1, len(visible_rows))
-    w = 980
-    # Dynamic height so short Rep/Daily boards never leave a massive blank void
-    h = 250 + row_count * row_h + 88
-
-    img = _make_bg(w, h, (11, 16, 28), (18, 28, 46), theme["glow"], geometric=True)
-
-    f_brand = _load_font(26, bold=True)
-    f_title = _load_font(50, bold=True)
-    f_sub = _load_font(20, bold=True)
-    f_hdr = _load_font(18, bold=True)
-    f_rank = _load_font(28, bold=True)
-    f_name = _load_font(26, bold=True)
-    f_lvl = _load_font(18, bold=True)
-    f_score = _load_font(28, bold=True)
-    f_foot = _load_font(18, bold=False)
-
-    # Top-right Period Pill (true alpha glass!)
-    tmp_draw = ImageDraw.Draw(img)
-    sb = tmp_draw.textbbox((0, 0), theme["sub"], font=f_sub)
-    sub_w = (sb[2] - sb[0]) + 36
-    img = _glass_rect(
-        img,
-        [w - 48 - sub_w, 114, w - 48, 156],
-        radius=20,
-        fill=(*accent, 42),
-        outline=(*accent, 180),
-        width=2,
-    )
-
-    draw = ImageDraw.Draw(img)
-    # Brand Bar
-    draw.rounded_rectangle([46, 36, 62, 70], radius=4, fill=(*accent, 255))
-    draw.text((76, 53), "SENTINEL", fill=(246, 250, 255, 255), font=f_brand, anchor="lm")
-    draw.text((w - 48, 53), _clean_text(chat_title or "Group", 24), fill=(175, 192, 218, 255), font=f_sub, anchor="rm")
-    draw.line([(46, 88), (w - 46, 88)], fill=(255, 255, 255, 34), width=1)
-
-    # Title + Sub-pill text
-    draw.text((46, 134), theme["title"], fill=(255, 255, 255, 255), font=f_title, anchor="lm")
-    draw.text((w - 48 - sub_w // 2, 135), theme["sub"], fill=(*accent, 255), font=f_sub, anchor="mm")
-
-    # Column Headers
-    draw.text((56, 206), "MEMBER", fill=(150, 168, 198, 255), font=f_hdr, anchor="lm")
-    draw.text((w - 56, 206), theme["col"], fill=(150, 168, 198, 255), font=f_hdr, anchor="rm")
-
-    y = 236
-    for idx, row in enumerate(visible_rows, 1):
-        cy = y + (row_h - 10) // 2
-        if idx == 1:
-            img = _glass_rect(
-                img, [44, y, w - 44, y + row_h - 10], radius=18,
-                fill=(*accent, 46), outline=(*accent, 200), width=2,
-            )
-        else:
-            img = _glass_rect(
-                img, [44, y, w - 44, y + row_h - 10], radius=15,
-                fill=(255, 255, 255, 16), outline=(255, 255, 255, 32), width=1,
-            )
-
-        # Avatar
-        av = _make_avatar(avatars.get(row["user_id"]), row["name"], 56, accent if idx <= 3 else (120, 138, 170), shape="circle")
-        img.alpha_composite(av, (118, cy - 32))
-
-        draw = ImageDraw.Draw(img)
-        rank_color = (*accent, 255) if idx <= 3 else (165, 180, 210, 255)
-        draw.text((82, cy), f"{idx:02d}", fill=rank_color, font=f_rank, anchor="mm")
-        draw.text((202, cy), _clean_text(row["name"], 24), fill=(248, 250, 255, 255), font=f_name, anchor="lm")
-
-        # Score right-aligned
-        score_str = f"{int(row['score']):,}"
-        scb = draw.textbbox((0, 0), score_str, font=f_score)
-        score_w = scb[2] - scb[0]
-        draw.text((w - 64, cy), score_str, fill=(255, 255, 255, 255), font=f_score, anchor="rm")
-
-        # Frosted dark LVL pill (true alpha glass!)
-        if period != "rep":
-            lvl_str = f"LVL {row['level']}"
-            lb = draw.textbbox((0, 0), lvl_str, font=f_lvl)
-            pw = (lb[2] - lb[0]) + 26
-            px2 = (w - 64) - score_w - 22
-            px1 = px2 - pw
-            img = _glass_rect(
-                img, [px1, cy - 17, px2, cy + 17], radius=12,
-                fill=(*accent, 34), outline=(*accent, 145), width=1,
-            )
-            draw = ImageDraw.Draw(img)
-            draw.text(((px1 + px2) // 2, cy), lvl_str, fill=(*accent, 255), font=f_lvl, anchor="mm")
-
-        y += row_h
-
-    if not visible_rows:
-        draw = ImageDraw.Draw(img)
-        msg = "No reputation points yet. Reply to someone with /rep!" if period == "rep" else "No messages recorded yet."
-        draw.text((w // 2, y + 36), msg, fill=(170, 185, 212, 255), font=f_name, anchor="mm")
-
-    # Footer
-    draw = ImageDraw.Draw(img)
-    draw.line([(46, h - 68), (w - 46, h - 68)], fill=(255, 255, 255, 28), width=1)
-    draw.text((48, h - 38), "SENTINEL  |  STATS & MODERATION", fill=(145, 160, 190, 255), font=f_foot, anchor="lm")
-    draw.text((w - 48, h - 38), "Powered by Sentinel Engine", fill=(145, 160, 190, 255), font=f_foot, anchor="rm")
-
-    out = io.BytesIO()
-    img.convert("RGB").save(out, format="PNG", optimize=True)
-    return out.getvalue()
+    # 2. Vertical separator line between avatar and name
+    sep = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sep)
+    sd.line([(230, 58), (230,
