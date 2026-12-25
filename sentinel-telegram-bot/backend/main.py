@@ -1,14 +1,16 @@
-import os, sys
+import os
+import sys
+
 for _d in (os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))):
     if _d not in sys.path:
         sys.path.insert(0, _d)
+
 import asyncio
 import logging
-import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from aiogram import Bot
 from aiogram.enums import ChatType
@@ -24,11 +26,11 @@ from sentinel_db import SentinelDB
 from sentinel_gemini import SentinelAI, detect_language_offline
 from sentinel_handlers import SentinelFeatureHandlers
 from sentinel_miniapp_api import create_fastapi_router
+from sentinel_rose import SentinelRoseHandlers
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 logger = logging.getLogger("sentinel")
 
-# Normalize SQLAlchemy-style URLs so asyncpg connects cleanly
 _raw_db_url = getattr(settings, "DATABASE_URL", "") or os.getenv("DATABASE_URL", "")
 if _raw_db_url.startswith("postgresql+asyncpg://"):
     _raw_db_url = _raw_db_url.replace("postgresql+asyncpg://", "postgresql://", 1)
@@ -36,14 +38,28 @@ if _raw_db_url.startswith("postgresql+asyncpg://"):
 sentinel_db = SentinelDB(_raw_db_url)
 sentinel_ai = SentinelAI(getattr(settings, "GEMINI_API_KEY", None) or os.getenv("GEMINI_API_KEY"))
 sentinel_features = SentinelFeatureHandlers(sentinel_db, sentinel_ai)
+sentinel_rose = SentinelRoseHandlers(sentinel_db)
 
 
 async def sentinel_message_middleware(handler, event: Message, data: dict):
-    """Counts member text/photos/stickers/GIFs, excludes bots & /ignore, and exempts /approve users."""
+    """
+    1. Logs member stats (skips bots & /ignore).
+    2. Runs Rose federation-ban enforcement, word blacklist, and custom /filter auto-replies.
+    3. Keeps abusive-language AI moderation OFF by default until toggled on via /aimod on.
+    """
+    bot: Bot = data["bot"]
+
     if event.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not event.sender_chat and event.from_user and not event.from_user.is_bot:
             chat_id = event.chat.id
             user = event.from_user
+
+            # Run Rose checks (fban, word blacklist, custom /filter replies)
+            moderated = await sentinel_rose.check_incoming_message(event, bot)
+            if moderated:
+                return None
+
+            # Record live message stats
             if not await sentinel_db.is_ignored(chat_id, user.id):
                 text = (event.text or event.caption or "").strip()
                 msg_type = sentinel_features._classify_msg_type(event)
@@ -62,8 +78,15 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
                     logger.warning("Sentinel stat log skipped: %s", exc)
 
                 is_cmd = text.startswith("/") or text.lower() in {"rep list", "replist"}
-                if not is_cmd and await sentinel_db.is_approved(chat_id, user.id):
-                    return None  # Exempt /approve members from moderation checks
+                if is_cmd:
+                    return await handler(event, data)
+
+                # Skip legacy abusive-language AI moderation if user is /approve OR if AI mod is OFF (default)
+                if await sentinel_db.is_approved(chat_id, user.id):
+                    return None
+                chat_cfg = await sentinel_db.get_chat_settings(chat_id)
+                if not chat_cfg.get("ai_mod_enabled", False):
+                    return None
 
     return await handler(event, data)
 
@@ -72,7 +95,7 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
 async def lifespan(app: FastAPI):
     await init_db()
     await sentinel_db.connect()
-    logger.info("Database initialized (including Sentinel stats & whitelist tables).")
+    logger.info("Database initialized (Sentinel stats, cards & Rose admin suite ready).")
 
     bot_task = None
     bot = None
@@ -82,7 +105,9 @@ async def lifespan(app: FastAPI):
         bot = Bot(token=settings.BOT_TOKEN)
         dp = create_dispatcher()
 
-        # Register Sentinel commands first so /lb, /rank, /rep, /approve always trigger cleanly
+        # Register Sentinel + Rose routers ahead of legacy handlers
+        dp.include_router(sentinel_rose.router)
+        dp.sub_routers.insert(0, dp.sub_routers.pop())
         dp.include_router(sentinel_features.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
         dp.message.outer_middleware.register(sentinel_message_middleware)
@@ -130,10 +155,14 @@ DIST_DIR = os.path.join(ROOT_DIR, "miniapp", "dist")
 
 @app.get("/sentinel-panel")
 async def serve_sentinel_panel():
-    panel_path = os.path.join(os.path.dirname(__file__), "miniapp_panel.html")
-    if os.path.isfile(panel_path):
-        return FileResponse(panel_path)
-    return JSONResponse({"error": "Upload miniapp_panel.html to the repo root first."}, status_code=404)
+    for p in (
+        os.path.join(os.path.dirname(__file__), "miniapp_panel.html"),
+        os.path.join(ROOT_DIR, "miniapp", "miniapp_panel.html"),
+        os.path.join(ROOT_DIR, "miniapp_panel.html"),
+    ):
+        if os.path.isfile(p):
+            return FileResponse(p)
+    return HTMLResponse("<h3>Use the Import tab inside your Telegram Mini App Overview screen.</h3>")
 
 
 if os.path.isdir(DIST_DIR):
