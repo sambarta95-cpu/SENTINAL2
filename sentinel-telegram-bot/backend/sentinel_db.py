@@ -108,14 +108,19 @@ class SentinelDB:
                     PRIMARY KEY (chat_id, giver_id)
                 );
 
-                -- Per-member customizable card settings
+                -- Per-member customizable card settings (defaults to Midnight Violet + Circle Avatar)
                 CREATE TABLE IF NOT EXISTS sentinel_card_prefs (
                     user_id BIGINT PRIMARY KEY,
-                    template TEXT NOT NULL DEFAULT 'cyber_teal',
-                    avatar_shape TEXT NOT NULL DEFAULT 'rounded',
+                    template TEXT NOT NULL DEFAULT 'midnight_violet',
+                    avatar_shape TEXT NOT NULL DEFAULT 'circle',
                     tagline TEXT NOT NULL DEFAULT '',
                     updated_at TIMESTAMPTZ DEFAULT NOW()
                 );
+
+                ALTER TABLE sentinel_card_prefs
+                    ALTER COLUMN template SET DEFAULT 'midnight_violet';
+                ALTER TABLE sentinel_card_prefs
+                    ALTER COLUMN avatar_shape SET DEFAULT 'circle';
 
                 -- Per-chat moderation toggles (AI abusive-language moderation OFF by default)
                 CREATE TABLE IF NOT EXISTS sentinel_chat_settings (
@@ -183,7 +188,7 @@ class SentinelDB:
                 user_id,
             )
             if not row:
-                return {"template": "cyber_teal", "avatar_shape": "rounded", "tagline": ""}
+                return {"template": "midnight_violet", "avatar_shape": "circle", "tagline": ""}
             return dict(row)
 
     async def set_card_prefs(
@@ -196,7 +201,7 @@ class SentinelDB:
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow("""
                 INSERT INTO sentinel_card_prefs (user_id, template, avatar_shape, tagline, updated_at)
-                VALUES ($1, COALESCE($2, 'cyber_teal'), COALESCE($3, 'rounded'), COALESCE($4, ''), NOW())
+                VALUES ($1, COALESCE($2, 'midnight_violet'), COALESCE($3, 'circle'), COALESCE($4, ''), NOW())
                 ON CONFLICT (user_id) DO UPDATE SET
                     template = COALESCE($2, sentinel_card_prefs.template),
                     avatar_shape = COALESCE($3, sentinel_card_prefs.avatar_shape),
