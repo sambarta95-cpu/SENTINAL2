@@ -108,7 +108,6 @@ class SentinelDB:
                     PRIMARY KEY (chat_id, giver_id)
                 );
 
-                -- Per-member customizable card settings
                 CREATE TABLE IF NOT EXISTS sentinel_card_prefs (
                     user_id BIGINT PRIMARY KEY,
                     template TEXT NOT NULL DEFAULT 'midnight_violet',
@@ -122,7 +121,6 @@ class SentinelDB:
                 ALTER TABLE sentinel_card_prefs
                     ALTER COLUMN avatar_shape SET DEFAULT 'circle';
 
-                -- Per-chat moderation toggles (AI abusive-language moderation OFF by default)
                 CREATE TABLE IF NOT EXISTS sentinel_chat_settings (
                     chat_id BIGINT PRIMARY KEY,
                     ai_mod_enabled BOOLEAN NOT NULL DEFAULT FALSE,
@@ -131,7 +129,6 @@ class SentinelDB:
                     updated_at TIMESTAMPTZ DEFAULT NOW()
                 );
 
-                -- Owner-approved admins allowed to use Rose-style commands
                 CREATE TABLE IF NOT EXISTS sentinel_rose_admins (
                     chat_id BIGINT NOT NULL,
                     user_id BIGINT NOT NULL,
@@ -141,7 +138,6 @@ class SentinelDB:
                     PRIMARY KEY (chat_id, user_id)
                 );
 
-                -- Federation bans (applies across every group Sentinel manages)
                 CREATE TABLE IF NOT EXISTS sentinel_fbans (
                     user_id BIGINT PRIMARY KEY,
                     display_name TEXT DEFAULT '',
@@ -150,7 +146,6 @@ class SentinelDB:
                     banned_at TIMESTAMPTZ DEFAULT NOW()
                 );
 
-                -- Blacklisted words per chat
                 CREATE TABLE IF NOT EXISTS sentinel_blacklist (
                     chat_id BIGINT NOT NULL,
                     word TEXT NOT NULL,
@@ -159,17 +154,25 @@ class SentinelDB:
                     PRIMARY KEY (chat_id, word)
                 );
 
-                -- Custom auto-reply filters per chat
+                -- Unified word triggers: supports text replies, stickers, and message emoji reactions
                 CREATE TABLE IF NOT EXISTS sentinel_filters (
                     chat_id BIGINT NOT NULL,
                     trigger_word TEXT NOT NULL,
-                    reply_text TEXT NOT NULL,
+                    reply_text TEXT NOT NULL DEFAULT '',
+                    sticker_id TEXT NOT NULL DEFAULT '',
+                    react_emoji TEXT NOT NULL DEFAULT '',
+                    react_custom_id TEXT NOT NULL DEFAULT '',
+                    react_big BOOLEAN NOT NULL DEFAULT FALSE,
                     added_by BIGINT,
                     added_at TIMESTAMPTZ DEFAULT NOW(),
                     PRIMARY KEY (chat_id, trigger_word)
                 );
 
-                -- Manual admin warns
+                ALTER TABLE sentinel_filters ADD COLUMN IF NOT EXISTS sticker_id TEXT NOT NULL DEFAULT '';
+                ALTER TABLE sentinel_filters ADD COLUMN IF NOT EXISTS react_emoji TEXT NOT NULL DEFAULT '';
+                ALTER TABLE sentinel_filters ADD COLUMN IF NOT EXISTS react_custom_id TEXT NOT NULL DEFAULT '';
+                ALTER TABLE sentinel_filters ADD COLUMN IF NOT EXISTS react_big BOOLEAN NOT NULL DEFAULT FALSE;
+
                 CREATE TABLE IF NOT EXISTS sentinel_warns (
                     chat_id BIGINT NOT NULL,
                     user_id BIGINT NOT NULL,
@@ -179,7 +182,6 @@ class SentinelDB:
                     PRIMARY KEY (chat_id, user_id)
                 );
 
-                -- Custom action replies (/change) with HTML, premium emojis & stickers
                 CREATE TABLE IF NOT EXISTS sentinel_custom_replies (
                     chat_id BIGINT NOT NULL,
                     cmd_name TEXT NOT NULL,
@@ -190,7 +192,6 @@ class SentinelDB:
                     PRIMARY KEY (chat_id, cmd_name)
                 );
 
-                -- Custom premium emoji slots for /info card
                 CREATE TABLE IF NOT EXISTS sentinel_info_emojis (
                     chat_id BIGINT NOT NULL,
                     slot TEXT NOT NULL,
@@ -432,15 +433,52 @@ class SentinelDB:
             )
             return [r["word"] for r in rows]
 
-    # ---------- CUSTOM WORD FILTERS (/filter) ----------
-    async def add_filter(self, chat_id: int, trigger_word: str, reply_text: str, added_by: int) -> None:
+    # ---------- CUSTOM WORD FILTERS & REACTIONS (/filter & /react) ----------
+    async def get_filter(self, chat_id: int, trigger_word: str) -> Optional[dict[str, Any]]:
         async with self.pool.acquire() as conn:
-            await conn.execute("""
-                INSERT INTO sentinel_filters (chat_id, trigger_word, reply_text, added_by)
-                VALUES ($1, $2, $3, $4)
+            row = await conn.fetchrow("""
+                SELECT trigger_word, reply_text, sticker_id, react_emoji, react_custom_id, react_big
+                FROM sentinel_filters
+                WHERE chat_id=$1 AND trigger_word=$2
+            """, chat_id, trigger_word.lower().strip())
+            return dict(row) if row else None
+
+    async def upsert_filter(
+        self,
+        chat_id: int,
+        trigger_word: str,
+        *,
+        reply_text: Optional[str] = None,
+        sticker_id: Optional[str] = None,
+        react_emoji: Optional[str] = None,
+        react_custom_id: Optional[str] = None,
+        react_big: Optional[bool] = None,
+        added_by: int = 0,
+    ) -> dict[str, Any]:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow("""
+                INSERT INTO sentinel_filters (
+                    chat_id, trigger_word, reply_text, sticker_id,
+                    react_emoji, react_custom_id, react_big, added_by, added_at
+                )
+                VALUES (
+                    $1, $2, COALESCE($3, ''), COALESCE($4, ''),
+                    COALESCE($5, ''), COALESCE($6, ''), COALESCE($7, FALSE), $8, NOW()
+                )
                 ON CONFLICT (chat_id, trigger_word) DO UPDATE SET
-                    reply_text = EXCLUDED.reply_text, added_by = EXCLUDED.added_by, added_at = NOW()
-            """, chat_id, trigger_word.lower().strip(), reply_text, added_by)
+                    reply_text = COALESCE($3, sentinel_filters.reply_text),
+                    sticker_id = COALESCE($4, sentinel_filters.sticker_id),
+                    react_emoji = COALESCE($5, sentinel_filters.react_emoji),
+                    react_custom_id = COALESCE($6, sentinel_filters.react_custom_id),
+                    react_big = COALESCE($7, sentinel_filters.react_big),
+                    added_by = $8,
+                    added_at = NOW()
+                RETURNING trigger_word, reply_text, sticker_id, react_emoji, react_custom_id, react_big
+            """, chat_id, trigger_word.lower().strip(), reply_text, sticker_id, react_emoji, react_custom_id, react_big, added_by)
+            return dict(row)
+
+    async def add_filter(self, chat_id: int, trigger_word: str, reply_text: str, added_by: int) -> None:
+        await self.upsert_filter(chat_id, trigger_word, reply_text=reply_text, added_by=added_by)
 
     async def remove_filter(self, chat_id: int, trigger_word: str) -> bool:
         async with self.pool.acquire() as conn:
@@ -450,12 +488,14 @@ class SentinelDB:
             )
             return res.endswith("1")
 
-    async def list_filters(self, chat_id: int) -> list[dict[str, str]]:
+    async def list_filters(self, chat_id: int) -> list[dict[str, Any]]:
         async with self.pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT trigger_word, reply_text FROM sentinel_filters WHERE chat_id=$1 ORDER BY trigger_word ASC",
-                chat_id,
-            )
+            rows = await conn.fetch("""
+                SELECT trigger_word, reply_text, sticker_id, react_emoji, react_custom_id, react_big
+                FROM sentinel_filters
+                WHERE chat_id=$1
+                ORDER BY trigger_word ASC
+            """, chat_id)
             return [dict(r) for r in rows]
 
     # ---------- MANUAL WARNS (/warn) ----------
