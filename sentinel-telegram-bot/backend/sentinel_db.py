@@ -108,7 +108,7 @@ class SentinelDB:
                     PRIMARY KEY (chat_id, giver_id)
                 );
 
-                -- Per-member customizable card settings (defaults to Midnight Violet + Circle Avatar)
+                -- Per-member customizable card settings
                 CREATE TABLE IF NOT EXISTS sentinel_card_prefs (
                     user_id BIGINT PRIMARY KEY,
                     template TEXT NOT NULL DEFAULT 'midnight_violet',
@@ -178,7 +178,114 @@ class SentinelDB:
                     updated_at TIMESTAMPTZ DEFAULT NOW(),
                     PRIMARY KEY (chat_id, user_id)
                 );
+
+                -- Custom action replies (/change) with HTML, premium emojis & stickers
+                CREATE TABLE IF NOT EXISTS sentinel_custom_replies (
+                    chat_id BIGINT NOT NULL,
+                    cmd_name TEXT NOT NULL,
+                    text_html TEXT DEFAULT '',
+                    sticker_id TEXT DEFAULT '',
+                    updated_by BIGINT,
+                    updated_at TIMESTAMPTZ DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, cmd_name)
+                );
+
+                -- Custom premium emoji slots for /info card
+                CREATE TABLE IF NOT EXISTS sentinel_info_emojis (
+                    chat_id BIGINT NOT NULL,
+                    slot TEXT NOT NULL,
+                    emoji_html TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, slot)
+                );
             """)
+
+    # ---------- CUSTOM COMMAND REPLIES (/change) ----------
+    async def get_custom_reply(self, chat_id: int, cmd_name: str) -> Optional[dict[str, str]]:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT text_html, sticker_id FROM sentinel_custom_replies WHERE chat_id=$1 AND cmd_name=$2",
+                chat_id, cmd_name.lower(),
+            )
+            return dict(row) if row else None
+
+    async def set_custom_reply(
+        self,
+        chat_id: int,
+        cmd_name: str,
+        text_html: Optional[str],
+        sticker_id: Optional[str],
+        updated_by: int,
+    ) -> dict[str, str]:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow("""
+                INSERT INTO sentinel_custom_replies (chat_id, cmd_name, text_html, sticker_id, updated_by, updated_at)
+                VALUES ($1, $2, COALESCE($3, ''), COALESCE($4, ''), $5, NOW())
+                ON CONFLICT (chat_id, cmd_name) DO UPDATE SET
+                    text_html = COALESCE($3, sentinel_custom_replies.text_html),
+                    sticker_id = COALESCE($4, sentinel_custom_replies.sticker_id),
+                    updated_by = $5,
+                    updated_at = NOW()
+                RETURNING text_html, sticker_id
+            """, chat_id, cmd_name.lower(), text_html, sticker_id, updated_by)
+            return dict(row)
+
+    async def delete_custom_reply(self, chat_id: int, cmd_name: str) -> bool:
+        async with self.pool.acquire() as conn:
+            res = await conn.execute(
+                "DELETE FROM sentinel_custom_replies WHERE chat_id=$1 AND cmd_name=$2",
+                chat_id, cmd_name.lower(),
+            )
+            return res.endswith("1")
+
+    async def list_custom_replies(self, chat_id: int) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT cmd_name, text_html, sticker_id FROM sentinel_custom_replies WHERE chat_id=$1 ORDER BY cmd_name ASC",
+                chat_id,
+            )
+            return [dict(r) for r in rows]
+
+    # ---------- CUSTOM /info PREMIUM EMOJI SLOTS ----------
+    async def get_info_emojis(self, chat_id: int) -> dict[str, str]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT slot, emoji_html FROM sentinel_info_emojis WHERE chat_id=$1", chat_id
+            )
+            return {r["slot"]: r["emoji_html"] for r in rows}
+
+    async def set_info_emoji(self, chat_id: int, slot: str, emoji_html: str) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute("""
+                INSERT INTO sentinel_info_emojis (chat_id, slot, emoji_html)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (chat_id, slot) DO UPDATE SET emoji_html = EXCLUDED.emoji_html
+            """, chat_id, slot.lower(), emoji_html)
+
+    async def reset_info_emojis(self, chat_id: int) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute("DELETE FROM sentinel_info_emojis WHERE chat_id=$1", chat_id)
+
+    # ---------- USERNAME LOOKUP ----------
+    async def find_user_by_username(self, chat_id: int, username: str) -> Optional[dict[str, Any]]:
+        clean = username.lstrip("@").strip().lower()
+        if not clean:
+            return None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow("""
+                SELECT user_id, display_name, username
+                FROM sentinel_members
+                WHERE chat_id=$1 AND LOWER(username)=$2
+                LIMIT 1
+            """, chat_id, clean)
+            if not row:
+                row = await conn.fetchrow("""
+                    SELECT user_id, display_name, username
+                    FROM sentinel_members
+                    WHERE LOWER(username)=$1
+                    ORDER BY last_seen DESC
+                    LIMIT 1
+                """, clean)
+            return dict(row) if row else None
 
     # ---------- CARD CUSTOMIZATION ----------
     async def get_card_prefs(self, user_id: int) -> dict[str, str]:
@@ -211,7 +318,7 @@ class SentinelDB:
             """, user_id, template, avatar_shape, tagline)
             return dict(row)
 
-    # ---------- CHAT SETTINGS (AI MOD TOGGLE & BLACKLIST MODE) ----------
+    # ---------- CHAT SETTINGS ----------
     async def get_chat_settings(self, chat_id: int) -> dict[str, Any]:
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -352,6 +459,13 @@ class SentinelDB:
             return [dict(r) for r in rows]
 
     # ---------- MANUAL WARNS (/warn) ----------
+    async def get_manual_warns(self, chat_id: int, user_id: int) -> int:
+        async with self.pool.acquire() as conn:
+            val = await conn.fetchval(
+                "SELECT count FROM sentinel_warns WHERE chat_id=$1 AND user_id=$2", chat_id, user_id
+            )
+            return int(val or 0)
+
     async def add_manual_warn(self, chat_id: int, user_id: int, reason: str) -> int:
         async with self.pool.acquire() as conn:
             val = await conn.fetchval("""
