@@ -15,7 +15,7 @@ from aiogram.types import (
 )
 from sentinel_cards import CARD_TEMPLATES, render_leaderboard_card, render_rank_card
 from sentinel_db import SentinelDB
-from sentinel_gemini import SentinelAI, detect_language_offline
+from sentinel_gemini import SentinelAI
 
 
 def _parse_id_set(env_name: str) -> set[int]:
@@ -76,6 +76,13 @@ class SentinelFeatureHandlers:
         ]
         return InlineKeyboardMarkup(inline_keyboard=[buttons[:3], buttons[3:]])
 
+    def _rank_button_keyboard(self, owner_uid: int) -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="🎨 Customize Card", callback_data=f"scard:{owner_uid}:open:menu")]
+            ]
+        )
+
     def _card_customizer_keyboard(self, owner_uid: int, prefs: dict[str, str]) -> InlineKeyboardMarkup:
         cur_tpl = prefs.get("template", "midnight_violet")
         cur_shape = prefs.get("avatar_shape", "circle")
@@ -96,15 +103,18 @@ class SentinelFeatureHandlers:
         ]
         row3 = [
             InlineKeyboardButton(
-                text=("✓ " if cur_shape == "rounded" else "") + "Rounded Avatar",
-                callback_data=f"scard:{owner_uid}:shape:rounded",
-            ),
-            InlineKeyboardButton(
                 text=("✓ " if cur_shape == "circle" else "") + "Circle Avatar",
                 callback_data=f"scard:{owner_uid}:shape:circle",
             ),
+            InlineKeyboardButton(
+                text=("✓ " if cur_shape == "rounded" else "") + "Rounded Avatar",
+                callback_data=f"scard:{owner_uid}:shape:rounded",
+            ),
         ]
-        return InlineKeyboardMarkup(inline_keyboard=[row1, row2, row3])
+        row4 = [
+            InlineKeyboardButton(text="✅ Done", callback_data=f"scard:{owner_uid}:close:menu")
+        ]
+        return InlineKeyboardMarkup(inline_keyboard=[row1, row2, row3, row4])
 
     async def _build_board_image(self, bot: Bot, chat_id: int, chat_title: str, period: str) -> bytes:
         now = time.time()
@@ -272,7 +282,7 @@ class SentinelFeatureHandlers:
                 pass
             await callback.answer()
 
-        # /rank (uses member's saved card theme & avatar shape)
+        # /rank (includes inline Customize Card button below)
         @r.message(Command("rank"), grp)
         async def cmd_rank(message: Message, bot: Bot):
             target = (
@@ -289,9 +299,12 @@ class SentinelFeatureHandlers:
             prefs = await self.db.get_card_prefs(target.id)
             av = await self._fetch_avatar(bot, target.id)
             png = render_rank_card(rank_data, message.chat.title or "Group", av, prefs=prefs)
-            await message.reply_photo(photo=BufferedInputFile(png, filename="sentinel_rank.png"))
+            await message.reply_photo(
+                photo=BufferedInputFile(png, filename="sentinel_rank.png"),
+                reply_markup=self._rank_button_keyboard(target.id),
+            )
 
-        # /card — interactive rank card customizer for every member
+        # /card — interactive rank card customizer
         @r.message(Command("card"), grp)
         async def cmd_card(message: Message, bot: Bot):
             if not message.from_user or message.from_user.is_bot:
@@ -321,7 +334,43 @@ class SentinelFeatureHandlers:
                 return
             owner_uid, kind, val = int(parts[1]), parts[2], parts[3]
             if callback.from_user.id != owner_uid:
-                await callback.answer("Run /card yourself to customize your own card!", show_alert=True)
+                await callback.answer("Run /rank or /card to customize your own card!", show_alert=True)
+                return
+
+            # Open customizer inline under /rank
+            if kind == "open":
+                prefs = await self.db.get_card_prefs(owner_uid)
+                try:
+                    await callback.message.edit_caption(
+                        caption="🎨 <b>Customize Your Rank Card</b>\nTap a theme or avatar shape below.\nTip: Set a custom tagline with <code>/setbio Your Tagline</code>.",
+                        parse_mode="HTML",
+                        reply_markup=self._card_customizer_keyboard(owner_uid, prefs),
+                    )
+                except Exception:
+                    try:
+                        await callback.message.edit_reply_markup(
+                            reply_markup=self._card_customizer_keyboard(owner_uid, prefs)
+                        )
+                    except Exception:
+                        pass
+                await callback.answer()
+                return
+
+            # Collapse customizer back to single Customize Card button
+            if kind == "close":
+                try:
+                    await callback.message.edit_caption(
+                        caption="",
+                        reply_markup=self._rank_button_keyboard(owner_uid),
+                    )
+                except Exception:
+                    try:
+                        await callback.message.edit_reply_markup(
+                            reply_markup=self._rank_button_keyboard(owner_uid)
+                        )
+                    except Exception:
+                        pass
+                await callback.answer("Saved!")
                 return
 
             if kind == "tpl" and val in CARD_TEMPLATES:
@@ -340,7 +389,7 @@ class SentinelFeatureHandlers:
                     await callback.message.edit_media(
                         media=InputMediaPhoto(
                             media=BufferedInputFile(png, filename="sentinel_card_preview.png"),
-                            caption="🎨 <b>Card Updated!</b> Tap another option or run <code>/setbio Your Tagline</code>.",
+                            caption="🎨 <b>Card Updated!</b> Tap another option, <b>Done</b>, or run <code>/setbio Your Tagline</code>.",
                             parse_mode="HTML",
                         ),
                         reply_markup=self._card_customizer_keyboard(owner_uid, prefs),
