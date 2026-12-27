@@ -44,7 +44,7 @@ def _utf16_slice(text: str, offset: int, length: int) -> str:
 def _extract_reaction_from_msg(message: Message, inline_plain: Optional[str] = None) -> tuple[str, str]:
     """
     Returns (standard_emoji, custom_emoji_id).
-    Handles both Telegram Premium custom emojis and standard emojis.
+    Supports both Telegram Premium custom emojis and standard Unicode emojis.
     """
     text = message.text or ""
     entities = message.entities or []
@@ -59,14 +59,13 @@ def _extract_reaction_from_msg(message: Message, inline_plain: Optional[str] = N
             return stripped, ""
         return "", ""
 
-    # Inline mode (e.g. `/react soon 🔥` or `/react soon <premium emoji>`)
     cmd_end = text.lower().find(inline_plain.lower())
     for ent in entities:
         if ent.type == "custom_emoji" and ent.custom_emoji_id:
             piece = _utf16_slice(text, ent.offset, ent.length).strip()
             if piece and inline_plain.strip() == piece:
                 return piece, str(ent.custom_emoji_id)
-            if cmd_end != -1 and ent.offset >= 0 and len(inline_plain.strip()) <= 4:
+            if cmd_end != -1 and len(inline_plain.strip()) <= 4:
                 return piece or "⭐", str(ent.custom_emoji_id)
 
     cand = inline_plain.strip()
@@ -177,8 +176,8 @@ class SentinelRoseHandlers:
         self.db = db
         self.router = Router(name="sentinel_rose")
         self.owner_ids = _parse_id_set("OWNER_ID") | _parse_id_set("AUTHORIZED_IDS")
-        self._pending_change: dict[tuple[int, int], dict[str, Any]] = {}
-        self._pending_react: dict[tuple[int, int], dict[str, Any]] = {}
+        # Unified capture session per (chat_id, admin_id) for /change, Word Reactions & Blacklist
+        self._pending_input: dict[tuple[int, int], dict[str, Any]] = {}
         self._register()
 
     # ---------- PERMISSION CHECKS ----------
@@ -281,7 +280,7 @@ class SentinelRoseHandlers:
             return message.from_user.id, message.from_user, None
         return None, None, "Could not determine user."
 
-    # ---------- SHARED PANEL EDIT HELPER ----------
+    # ---------- SHARED STUDIO HELPERS ----------
     async def _safe_edit_panel(
         self, bot: Bot, chat_id: int, msg_id: int, text: str, kb: InlineKeyboardMarkup
     ) -> None:
@@ -298,13 +297,121 @@ class SentinelRoseHandlers:
             except Exception:
                 pass
 
-    # ---------- INTERACTIVE /react WORD TRIGGER STUDIO ----------
     def _clean_trigger(self, raw: str) -> str:
         trig = raw.strip().strip('"').strip("'").lower()
-        # Keep <= 32 UTF-8 bytes so inline callback data always stays safely under Telegram's 64-byte limit
         encoded = trig.encode("utf-8")[:32]
         return encoded.decode("utf-8", errors="ignore").strip()
 
+    async def _flash_hint(self, message: Message, text: str) -> None:
+        hint = await message.reply(text, parse_mode="HTML")
+
+        async def _del(m: Message):
+            await asyncio.sleep(4)
+            try:
+                await m.delete()
+            except Exception:
+                pass
+
+        asyncio.create_task(_del(hint))
+
+    # ---------- UNIFIED /change STUDIO VIEWS ----------
+    async def _build_change_home(self, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+        saved_rows = await self.db.list_custom_replies(chat_id)
+        customized = {r["cmd_name"] for r in saved_rows if r.get("text_html") or r.get("sticker_id")}
+        word_reacts = await self.db.list_filters(chat_id)
+        bl_words = await self.db.list_blacklist_words(chat_id)
+
+        kb_rows: list[list[InlineKeyboardButton]] = []
+        buf: list[InlineKeyboardButton] = []
+        for cmd, icon, label in CMD_META:
+            dot = "●" if cmd in customized else "○"
+            buf.append(InlineKeyboardButton(text=f"{dot} {icon} {label}", callback_data=f"schange:cmd:{cmd}"))
+            if len(buf) == 3:
+                kb_rows.append(buf)
+                buf = []
+        if buf:
+            kb_rows.append(buf)
+
+        # Integrated Word Reactions + Blacklist studio buttons
+        kb_rows.append([
+            InlineKeyboardButton(text=f"⚡ Word Reactions ({len(word_reacts)})", callback_data="sreact:home"),
+            InlineKeyboardButton(text=f"🚫 Word Blacklist ({len(bl_words)})", callback_data="sbl:home"),
+        ])
+        kb_rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="schange:close")])
+
+        text = (
+            f"🎨 <b>{_sc('SENTINEL REACTION STUDIO')}</b>\n"
+            f"<blockquote>"
+            f"Customize moderation replies, <b>word-triggered reactions</b> (e.g. <code>soon</code>), and the <b>word blacklist</b> from one menu.\n\n"
+            f"• <b>●</b> Custom Commands: <b>{len(customized)}/{len(CMD_META)}</b>\n"
+            f"• <b>⚡</b> Word Reactions: <b>{len(word_reacts)}</b>   •   <b>🚫</b> Blocked Words: <b>{len(bl_words)}</b>"
+            f"</blockquote>"
+        )
+        return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)
+
+    async def _build_change_cmd_view(
+        self, chat_id: int, cmd: str, notice: str = ""
+    ) -> tuple[str, InlineKeyboardMarkup]:
+        icon, _ = CMD_META_MAP[cmd]
+        custom = await self.db.get_custom_reply(chat_id, cmd)
+        text_html = (custom.get("text_html") or "").strip() if custom else ""
+        sticker_id = (custom.get("sticker_id") or "").strip() if custom else ""
+        is_custom = bool(text_html or sticker_id)
+
+        if text_html:
+            reply_preview = text_html
+            text_state = "Custom"
+        elif sticker_id:
+            reply_preview = "<i>(Sticker only — no text unless a reason is given)</i>"
+            text_state = "None"
+        else:
+            reply_preview = DEFAULT_REPLIES.get(cmd, "✅ Done.")
+            text_state = "Default"
+
+        sticker_state = "✅ Attached" if sticker_id else "None"
+        header_notice = f"✨ <i>{html.escape(notice)}</i>\n\n" if notice else ""
+        text = (
+            f"{header_notice}"
+            f"{icon} <b>{_sc(f'EDIT /{cmd.upper()} REACTION')}</b>\n"
+            f"<blockquote>"
+            f"<b>{_sc('Text')}:</b> {text_state}\n"
+            f"{reply_preview}\n\n"
+            f"<b>{_sc('Sticker')}:</b> {sticker_state}"
+            f"</blockquote>\n"
+            f"<blockquote>"
+            f"<b>{_sc('Variables')}:</b> <code>{{user}}</code> <code>{{admin}}</code> <code>{{reason}}</code> "
+            f"<code>{{duration}}</code> <code>{{warns}}</code> <code>{{limit}}</code> <code>{{chat}}</code>\n"
+            f"<i>Any reason typed after /{cmd} auto-appends if {{reason}} isn't placed manually.</i>"
+            f"</blockquote>"
+        )
+
+        rows: list[list[InlineKeyboardButton]] = [
+            [
+                InlineKeyboardButton(text="✏️ Set Text / Emoji", callback_data=f"schange:settext:{cmd}"),
+                InlineKeyboardButton(text="🎭 Set Sticker", callback_data=f"schange:setsticker:{cmd}"),
+            ],
+            [
+                InlineKeyboardButton(text="👁 Live Preview", callback_data=f"schange:preview:{cmd}"),
+            ],
+        ]
+
+        cleanup_row: list[InlineKeyboardButton] = []
+        if sticker_id:
+            cleanup_row.append(InlineKeyboardButton(text="🚫 Clear Sticker", callback_data=f"schange:clrsticker:{cmd}"))
+        if text_html and sticker_id:
+            cleanup_row.append(InlineKeyboardButton(text="🚫 Sticker-Only", callback_data=f"schange:clrtext:{cmd}"))
+        if is_custom:
+            cleanup_row.append(InlineKeyboardButton(text="♻️ Reset Default", callback_data=f"schange:reset:{cmd}"))
+        if cleanup_row:
+            rows.append(cleanup_row)
+
+        rows.append([
+            InlineKeyboardButton(text="⬅️ Back to /change", callback_data="schange:home"),
+            InlineKeyboardButton(text="✖️ Close", callback_data="schange:close"),
+        ])
+        return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+    # ---------- WORD REACTION STUDIO (INSIDE /change & /react) ----------
     async def _build_react_home(self, chat_id: int, notice: str = "") -> tuple[str, InlineKeyboardMarkup]:
         rows = await self.db.list_filters(chat_id)
         kb_rows: list[list[InlineKeyboardButton]] = []
@@ -329,8 +436,9 @@ class SentinelRoseHandlers:
         if buf:
             kb_rows.append(buf)
 
+        kb_rows.append([InlineKeyboardButton(text="➕ Add Trigger Word", callback_data="sreact:new")])
         kb_rows.append([
-            InlineKeyboardButton(text="➕ Add Trigger Word", callback_data="sreact:new"),
+            InlineKeyboardButton(text="⬅️ Back to /change", callback_data="schange:home"),
             InlineKeyboardButton(text="✖️ Close", callback_data="sreact:close"),
         ])
 
@@ -342,7 +450,7 @@ class SentinelRoseHandlers:
             f"Automatically react to any message containing a trigger word (like <code>soon</code>) with an "
             f"<b>emoji reaction</b>, <b>custom text / Premium emoji reply</b>, or <b>sticker</b>.\n\n"
             f"• Active triggers: <b>{len(rows)}</b>\n"
-            f"• Quick setup: <code>/react soon ⏳</code>  or  <code>/react soon Soon™ {{user}}!</code>"
+            f"• Tap a word below to edit, or tap <b>➕ Add Trigger Word</b>."
             f"</blockquote>"
         )
         return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)
@@ -408,269 +516,206 @@ class SentinelRoseHandlers:
             rows.append([InlineKeyboardButton(text="🗑 Delete Trigger", callback_data=f"sreact:dl:{trig}")])
 
         rows.append([
-            InlineKeyboardButton(text="⬅️ All Triggers", callback_data="sreact:home"),
-            InlineKeyboardButton(text="✖️ Close", callback_data="sreact:close"),
+            InlineKeyboardButton(text="⬅️ Word Reactions", callback_data="sreact:home"),
+            InlineKeyboardButton(text="🏠 /change", callback_data="schange:home"),
         ])
         return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
-    async def _handle_pending_react_input(
-        self, message: Message, bot: Bot, pending_key: tuple[int, int], pending: dict[str, Any]
-    ) -> bool:
-        chat_id, uid = pending_key
-        mode = pending["mode"]
-        trig = pending.get("trig", "")
-        panel_id = pending["panel_msg_id"]
-        plain = (message.text or "").strip()
-
-        if plain.startswith("/"):
-            self._pending_react.pop(pending_key, None)
-            if plain.lower().startswith("/cancel"):
-                try:
-                    await message.delete()
-                except Exception:
-                    pass
-                if trig:
-                    text, kb = await self._build_react_item_view(chat_id, trig, notice="Cancelled.")
-                else:
-                    text, kb = await self._build_react_home(chat_id, notice="Cancelled.")
-                await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
-                return True
-            return False
-
-        # Step 1: Capturing a brand new trigger word
-        if mode == "new_trigger":
-            if not plain:
-                return True
-            new_trig = self._clean_trigger(plain)
-            self._pending_react.pop(pending_key, None)
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            if not new_trig:
-                text, kb = await self._build_react_home(chat_id, notice="Invalid trigger word.")
-            else:
-                text, kb = await self._build_react_item_view(chat_id, new_trig, notice=f"Editing trigger '{new_trig}'. Pick a reaction below!")
-            await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
-            return True
-
-        # Step 2: Capturing emoji reaction on message
-        if mode == "emoji":
-            std_e, cust_id = _extract_reaction_from_msg(message)
-            if not std_e and not cust_id:
-                hint = await message.reply("Send a single <b>emoji</b> (standard or Premium), or tap Cancel.", parse_mode="HTML")
-                async def _dh(m: Message):
-                    await asyncio.sleep(4)
-                    try:
-                        await m.delete()
-                    except Exception:
-                        pass
-                asyncio.create_task(_dh(hint))
-                return True
-            await self.db.upsert_filter(
-                chat_id, trig, react_emoji=std_e, react_custom_id=cust_id, added_by=uid
-            )
-            self._pending_react.pop(pending_key, None)
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            text, kb = await self._build_react_item_view(chat_id, trig, notice="Emoji reaction saved!")
-            await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
-            return True
-
-        # Step 3: Capturing sticker reply
-        if mode == "sticker":
-            if not message.sticker:
-                hint = await message.reply("Send any <b>sticker</b> (static, animated, or Premium), or tap Cancel.", parse_mode="HTML")
-                async def _dh2(m: Message):
-                    await asyncio.sleep(4)
-                    try:
-                        await m.delete()
-                    except Exception:
-                        pass
-                asyncio.create_task(_dh2(hint))
-                return True
-            await self.db.upsert_filter(chat_id, trig, sticker_id=message.sticker.file_id, added_by=uid)
-            self._pending_react.pop(pending_key, None)
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            text, kb = await self._build_react_item_view(chat_id, trig, notice="Sticker attached!")
-            await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
-            return True
-
-        # Step 4: Capturing custom reply text (with HTML + Premium emojis)
-        if mode == "text":
-            if not message.html_text:
-                return True
-            await self.db.upsert_filter(chat_id, trig, reply_text=message.html_text.strip(), added_by=uid)
-            self._pending_react.pop(pending_key, None)
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            text, kb = await self._build_react_item_view(chat_id, trig, notice="Reply text saved!")
-            await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
-            return True
-
-        return False
-
-    # ---------- INTERACTIVE /change STUDIO HELPERS ----------
-    async def _build_change_home(self, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
-        saved_rows = await self.db.list_custom_replies(chat_id)
-        customized = {r["cmd_name"] for r in saved_rows if r.get("text_html") or r.get("sticker_id")}
+    # ---------- WORD BLACKLIST STUDIO (INSIDE /change & /blacklist) ----------
+    async def _build_blacklist_home(self, chat_id: int, notice: str = "") -> tuple[str, InlineKeyboardMarkup]:
+        words = await self.db.list_blacklist_words(chat_id)
+        st = await self.db.get_chat_settings(chat_id)
+        mode = st.get("blacklist_mode", "delete")
 
         kb_rows: list[list[InlineKeyboardButton]] = []
+        # Punishment mode switcher row
+        mode_row = []
+        for m_key, m_lbl in (("delete", "Delete"), ("warn", "Warn"), ("mute", "Mute"), ("ban", "Ban")):
+            prefix = "✓ " if m_key == mode else ""
+            mode_row.append(InlineKeyboardButton(text=f"{prefix}{m_lbl}", callback_data=f"sbl:mode:{m_key}"))
+        kb_rows.append(mode_row)
+
+        # Removable word pills (up to 18 displayed as tap-to-remove buttons)
         buf: list[InlineKeyboardButton] = []
-        for cmd, icon, label in CMD_META:
-            dot = "●" if cmd in customized else "○"
-            buf.append(InlineKeyboardButton(text=f"{dot} {icon} {label}", callback_data=f"schange:cmd:{cmd}"))
-            if len(buf) == 3:
-                kb_rows.append(buf)
-                buf = []
+        for w in words[:18]:
+            if len(w.encode("utf-8")) <= 36:
+                buf.append(InlineKeyboardButton(text=f"✕ {w[:18]}", callback_data=f"sbl:rm:{w}"))
+                if len(buf) == 2:
+                    kb_rows.append(buf)
+                    buf = []
         if buf:
             kb_rows.append(buf)
-        kb_rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="schange:close")])
 
-        count = len(customized)
+        kb_rows.append([InlineKeyboardButton(text="➕ Add Blocked Word", callback_data="sbl:add")])
+        kb_rows.append([
+            InlineKeyboardButton(text="⬅️ Back to /change", callback_data="schange:home"),
+            InlineKeyboardButton(text="✖️ Close", callback_data="sbl:close"),
+        ])
+
+        listed = ", ".join(f"<code>{html.escape(w)}</code>" for w in words[:40]) if words else "<i>None yet</i>"
+        top_notice = f"✨ <i>{html.escape(notice)}</i>\n\n" if notice else ""
         text = (
-            f"🎨 <b>{_sc('COMMAND REACTION STUDIO')}</b>\n"
+            f"{top_notice}"
+            f"🚫 <b>{_sc('WORD BLACKLIST STUDIO')}</b>\n"
             f"<blockquote>"
-            f"Customize the exact reply text, <b>Premium emojis</b>, and <b>stickers</b> Sentinel sends for each moderation action.\n\n"
-            f"• <b>●</b> Customized (<b>{count}/{len(CMD_META)}</b>)   • <b>○</b> Default\n"
-            f"• Tap any command below to edit or preview."
+            f"<b>{_sc('Action Mode')}:</b> <b>{mode.upper()}</b>\n"
+            f"<b>{_sc('Blocked Words')} ({len(words)}):</b> {listed}\n\n"
+            f"<i>Tap a mode above to switch punishment, tap any ✕ word to unblock, or tap ➕ Add Blocked Word.</i>"
             f"</blockquote>"
         )
         return text, InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
-    async def _build_change_cmd_view(
-        self, chat_id: int, cmd: str, notice: str = ""
-    ) -> tuple[str, InlineKeyboardMarkup]:
-        icon, label = CMD_META_MAP[cmd]
-        custom = await self.db.get_custom_reply(chat_id, cmd)
-        text_html = (custom.get("text_html") or "").strip() if custom else ""
-        sticker_id = (custom.get("sticker_id") or "").strip() if custom else ""
-        is_custom = bool(text_html or sticker_id)
-
-        if text_html:
-            reply_preview = text_html
-            text_state = "Custom"
-        elif sticker_id:
-            reply_preview = "<i>(Sticker only — no text unless a reason is given)</i>"
-            text_state = "None"
-        else:
-            reply_preview = DEFAULT_REPLIES.get(cmd, "✅ Done.")
-            text_state = "Default"
-
-        sticker_state = "✅ Attached" if sticker_id else "None"
-
-        header_notice = f"✨ <i>{html.escape(notice)}</i>\n\n" if notice else ""
-        text = (
-            f"{header_notice}"
-            f"{icon} <b>{_sc(f'EDIT /{cmd.upper()} REACTION')}</b>\n"
-            f"<blockquote>"
-            f"<b>{_sc('Text')}:</b> {text_state}\n"
-            f"{reply_preview}\n\n"
-            f"<b>{_sc('Sticker')}:</b> {sticker_state}"
-            f"</blockquote>\n"
-            f"<blockquote>"
-            f"<b>{_sc('Variables')}:</b> <code>{{user}}</code> <code>{{admin}}</code> <code>{{reason}}</code> "
-            f"<code>{{duration}}</code> <code>{{warns}}</code> <code>{{limit}}</code> <code>{{chat}}</code>\n"
-            f"<i>Any reason typed after /{cmd} auto-appends if {{reason}} isn't placed manually.</i>"
-            f"</blockquote>"
-        )
-
-        rows: list[list[InlineKeyboardButton]] = [
-            [
-                InlineKeyboardButton(text="✏️ Set Text / Emoji", callback_data=f"schange:settext:{cmd}"),
-                InlineKeyboardButton(text="🎭 Set Sticker", callback_data=f"schange:setsticker:{cmd}"),
-            ],
-            [
-                InlineKeyboardButton(text="👁 Live Preview", callback_data=f"schange:preview:{cmd}"),
-            ],
-        ]
-
-        cleanup_row: list[InlineKeyboardButton] = []
-        if sticker_id:
-            cleanup_row.append(InlineKeyboardButton(text="🚫 Clear Sticker", callback_data=f"schange:clrsticker:{cmd}"))
-        if text_html and sticker_id:
-            cleanup_row.append(InlineKeyboardButton(text="🚫 Sticker-Only", callback_data=f"schange:clrtext:{cmd}"))
-        if is_custom:
-            cleanup_row.append(InlineKeyboardButton(text="♻️ Reset Default", callback_data=f"schange:reset:{cmd}"))
-        if cleanup_row:
-            rows.append(cleanup_row)
-
-        rows.append([
-            InlineKeyboardButton(text="⬅️ All Commands", callback_data="schange:home"),
-            InlineKeyboardButton(text="✖️ Close", callback_data="schange:close"),
-        ])
-        return text, InlineKeyboardMarkup(inline_keyboard=rows)
-
-    async def _handle_pending_change_input(
+    # ---------- UNIFIED CAPTURE SESSION HANDLER ----------
+    async def _handle_pending_input(
         self, message: Message, bot: Bot, pending_key: tuple[int, int], pending: dict[str, Any]
     ) -> bool:
         chat_id, uid = pending_key
-        cmd = pending["cmd"]
+        kind = pending["kind"]
         mode = pending["mode"]
+        target = pending.get("target", "")
         panel_id = pending["panel_msg_id"]
         plain = (message.text or "").strip()
 
+        # Exit cleanly on /cancel or any new slash command
         if plain.startswith("/"):
-            self._pending_change.pop(pending_key, None)
+            self._pending_input.pop(pending_key, None)
             if plain.lower().startswith("/cancel"):
                 try:
                     await message.delete()
                 except Exception:
                     pass
-                text, kb = await self._build_change_cmd_view(chat_id, cmd, notice="Edit cancelled.")
+                if kind == "change":
+                    text, kb = await self._build_change_cmd_view(chat_id, target, notice="Edit cancelled.")
+                elif kind == "react":
+                    text, kb = (
+                        await self._build_react_item_view(chat_id, target, notice="Cancelled.")
+                        if target
+                        else await self._build_react_home(chat_id, notice="Cancelled.")
+                    )
+                else:
+                    text, kb = await self._build_blacklist_home(chat_id, notice="Cancelled.")
                 await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
                 return True
             return False
 
-        if message.sticker:
-            await self.db.set_custom_reply(
-                chat_id, cmd, text_html=None, sticker_id=message.sticker.file_id, updated_by=uid
+        # --- KIND 1: /change Moderation Command Reply ---
+        if kind == "change":
+            if message.sticker:
+                await self.db.set_custom_reply(
+                    chat_id, target, text_html=None, sticker_id=message.sticker.file_id, updated_by=uid
+                )
+                self._pending_input.pop(pending_key, None)
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                text, kb = await self._build_change_cmd_view(chat_id, target, notice="Sticker attached!")
+                await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
+                return True
+
+            if message.html_text:
+                await self.db.set_custom_reply(
+                    chat_id, target, text_html=message.html_text.strip(), sticker_id=None, updated_by=uid
+                )
+                self._pending_input.pop(pending_key, None)
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                text, kb = await self._build_change_cmd_view(chat_id, target, notice="Custom reply saved!")
+                await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
+                return True
+
+            await self._flash_hint(
+                message,
+                "Send a <b>sticker</b> (static, animated, or Premium), or tap Cancel."
+                if mode == "sticker"
+                else "Send a <b>text message</b> (emojis & formatting supported), or tap Cancel.",
             )
-            self._pending_change.pop(pending_key, None)
+            return True
+
+        # --- KIND 2: Word Reactions ---
+        if kind == "react":
+            if mode == "new_trigger":
+                if not plain:
+                    return True
+                new_trig = self._clean_trigger(plain)
+                self._pending_input.pop(pending_key, None)
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                if not new_trig:
+                    text, kb = await self._build_react_home(chat_id, notice="Invalid trigger word.")
+                else:
+                    text, kb = await self._build_react_item_view(
+                        chat_id, new_trig, notice=f"Configuring '{new_trig}' — pick emoji, text, or sticker below!"
+                    )
+                await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
+                return True
+
+            if mode == "emoji":
+                std_e, cust_id = _extract_reaction_from_msg(message)
+                if not std_e and not cust_id:
+                    await self._flash_hint(message, "Send a single <b>emoji</b> (standard or Premium), or tap Cancel.")
+                    return True
+                await self.db.upsert_filter(
+                    chat_id, target, react_emoji=std_e, react_custom_id=cust_id, added_by=uid
+                )
+                self._pending_input.pop(pending_key, None)
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                text, kb = await self._build_react_item_view(chat_id, target, notice="Emoji reaction saved!")
+                await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
+                return True
+
+            if mode == "sticker":
+                if not message.sticker:
+                    await self._flash_hint(message, "Send any <b>sticker</b> (static, animated, or Premium), or tap Cancel.")
+                    return True
+                await self.db.upsert_filter(chat_id, target, sticker_id=message.sticker.file_id, added_by=uid)
+                self._pending_input.pop(pending_key, None)
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                text, kb = await self._build_react_item_view(chat_id, target, notice="Sticker attached!")
+                await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
+                return True
+
+            if mode == "text":
+                if not message.html_text:
+                    return True
+                await self.db.upsert_filter(chat_id, target, reply_text=message.html_text.strip(), added_by=uid)
+                self._pending_input.pop(pending_key, None)
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                text, kb = await self._build_react_item_view(chat_id, target, notice="Reply text saved!")
+                await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
+                return True
+
+        # --- KIND 3: Word Blacklist ---
+        if kind == "bl" and mode == "add_word":
+            if not plain:
+                return True
+            added_words = [w.strip().lower() for w in plain.split(",") if w.strip()]
+            for w in added_words:
+                await self.db.add_blacklist_word(chat_id, w, uid)
+            self._pending_input.pop(pending_key, None)
             try:
                 await message.delete()
             except Exception:
                 pass
-            text, kb = await self._build_change_cmd_view(chat_id, cmd, notice="Sticker attached!")
+            notice = f"Blocked {len(added_words)} word(s)." if len(added_words) > 1 else f"Blocked '{added_words[0]}'."
+            text, kb = await self._build_blacklist_home(chat_id, notice=notice)
             await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
             return True
 
-        if message.html_text:
-            new_html = message.html_text.strip()
-            await self.db.set_custom_reply(
-                chat_id, cmd, text_html=new_html, sticker_id=None, updated_by=uid
-            )
-            self._pending_change.pop(pending_key, None)
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            text, kb = await self._build_change_cmd_view(chat_id, cmd, notice="Custom reply saved!")
-            await self._safe_edit_panel(bot, chat_id, panel_id, text, kb)
-            return True
-
-        hint_txt = (
-            "Send a <b>sticker</b> (static, animated, or Premium), or tap Cancel."
-            if mode == "sticker"
-            else "Send a <b>text message</b> (emojis & formatting supported), or tap Cancel."
-        )
-        hint = await message.reply(hint_txt, parse_mode="HTML")
-
-        async def _del_hint(m: Message):
-            await asyncio.sleep(4)
-            try:
-                await m.delete()
-            except Exception:
-                pass
-        asyncio.create_task(_del_hint(hint))
-        return True
+        return False
 
     # ---------- CUSTOM REPLY ENGINE (/change) ----------
     def _format_custom_template(
@@ -810,20 +855,12 @@ class SentinelRoseHandlers:
         uid = message.from_user.id
         pending_key = (chat_id, uid)
 
-        # 0A. Interactive /react capture session
-        p_react = self._pending_react.get(pending_key)
-        if p_react:
-            if time.time() > p_react["expires"]:
-                self._pending_react.pop(pending_key, None)
-            elif await self._handle_pending_react_input(message, bot, pending_key, p_react):
-                return True
-
-        # 0B. Interactive /change capture session
-        p_change = self._pending_change.get(pending_key)
-        if p_change:
-            if time.time() > p_change["expires"]:
-                self._pending_change.pop(pending_key, None)
-            elif await self._handle_pending_change_input(message, bot, pending_key, p_change):
+        # 0. Active interactive studio capture session (/change, Word Reactions, or Blacklist)
+        pending = self._pending_input.get(pending_key)
+        if pending:
+            if time.time() > pending["expires"]:
+                self._pending_input.pop(pending_key, None)
+            elif await self._handle_pending_input(message, bot, pending_key, pending):
                 return True
 
         text = (message.text or message.caption or "").strip()
@@ -899,12 +936,11 @@ class SentinelRoseHandlers:
                         pass
                 return True
 
-        # 3. Custom Word Triggers: Message Emoji Reactions + Sticker Replies + Text Replies (/react & /filter)
+        # 3. Custom Word Triggers: Message Emoji Reactions + Sticker Replies + Text Replies
         filters = await self.db.list_filters(chat_id)
         for flt in filters:
             trig = flt["trigger_word"]
             if re.search(r"(?<!\w)" + re.escape(trig) + r"(?!\w)", text, re.IGNORECASE):
-                # 3a. Telegram emoji reaction directly ON the message
                 r_custom = (flt.get("react_custom_id") or "").strip()
                 r_emoji = (flt.get("react_emoji") or "").strip()
                 is_big = bool(flt.get("react_big", False))
@@ -938,7 +974,6 @@ class SentinelRoseHandlers:
                     except Exception:
                         pass
 
-                # 3b. Sticker reply (static, animated, or Premium)
                 sticker_id = (flt.get("sticker_id") or "").strip()
                 if sticker_id:
                     try:
@@ -946,7 +981,6 @@ class SentinelRoseHandlers:
                     except Exception:
                         pass
 
-                # 3c. Formatted text reply with placeholders
                 reply_raw = (flt.get("reply_text") or "").strip()
                 if reply_raw:
                     rendered = (
@@ -987,7 +1021,7 @@ class SentinelRoseHandlers:
                     except Exception:
                         pass
 
-        # ===== WORD REACTION STUDIO (/react, /unreact, /reacts) =====
+        # ===== DIRECT SHORTCUT: /react, /unreact, /reacts =====
         @r.message(Command("react", "reacts"), grp)
         async def cmd_react(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
@@ -997,7 +1031,6 @@ class SentinelRoseHandlers:
             arg_html = re.sub(r"^/reacts?(?:@\w+)?\s*", "", raw_html, count=1, flags=re.IGNORECASE).strip()
             plain_parts = (message.text or "").split(maxsplit=2)
 
-            # `/react` or `/reacts` with no arguments -> open Studio home
             if len(plain_parts) < 2:
                 text, kb = await self._build_react_home(message.chat.id)
                 await message.reply(text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
@@ -1011,7 +1044,6 @@ class SentinelRoseHandlers:
 
             rest_plain = plain_parts[2].strip() if len(plain_parts) > 2 else ""
 
-            # Reply to a sticker or message with `/react soon`
             if not rest_plain and message.reply_to_message:
                 rep = message.reply_to_message
                 if rep.sticker:
@@ -1029,13 +1061,11 @@ class SentinelRoseHandlers:
                     await message.reply(text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
                     return
 
-            # `/react soon` alone -> open the button editor for `soon`
             if not rest_plain:
                 text, kb = await self._build_react_item_view(message.chat.id, trig)
                 await message.reply(text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
                 return
 
-            # Check if inline arg is a single emoji / custom emoji reaction (e.g. `/react soon ⏳`)
             std_e, cust_id = _extract_reaction_from_msg(message, inline_plain=rest_plain)
             if std_e or cust_id:
                 await self.db.upsert_filter(
@@ -1045,7 +1075,6 @@ class SentinelRoseHandlers:
                 await message.reply(text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
                 return
 
-            # Otherwise save as HTML reply text (preserves Premium emojis & formatting)
             idx = arg_html.lower().find(plain_parts[1].lower())
             reply_html = arg_html[idx + len(plain_parts[1]) :].strip() if idx != -1 else rest_plain
             await self.db.upsert_filter(
@@ -1069,6 +1098,7 @@ class SentinelRoseHandlers:
                 parse_mode="HTML",
             )
 
+        # ===== CALLBACKS: WORD REACTION STUDIO =====
         @r.callback_query(F.data.startswith("sreact:"))
         async def cb_react_studio(callback: CallbackQuery, bot: Bot):
             if not callback.message or not callback.from_user:
@@ -1085,7 +1115,7 @@ class SentinelRoseHandlers:
             trig = parts[2] if len(parts) > 2 else ""
 
             if action == "close":
-                self._pending_react.pop((chat_id, uid), None)
+                self._pending_input.pop((chat_id, uid), None)
                 try:
                     await callback.message.delete()
                 except Exception:
@@ -1094,16 +1124,17 @@ class SentinelRoseHandlers:
                 return
 
             if action == "home":
-                self._pending_react.pop((chat_id, uid), None)
+                self._pending_input.pop((chat_id, uid), None)
                 text, kb = await self._build_react_home(chat_id)
                 await self._safe_edit_panel(bot, chat_id, callback.message.message_id, text, kb)
                 await callback.answer()
                 return
 
             if action == "new":
-                self._pending_react[(chat_id, uid)] = {
+                self._pending_input[(chat_id, uid)] = {
+                    "kind": "react",
                     "mode": "new_trigger",
-                    "trig": "",
+                    "target": "",
                     "panel_msg_id": callback.message.message_id,
                     "expires": time.time() + 120,
                 }
@@ -1126,18 +1157,18 @@ class SentinelRoseHandlers:
                 return
 
             if action == "ed":
-                self._pending_react.pop((chat_id, uid), None)
+                self._pending_input.pop((chat_id, uid), None)
                 text, kb = await self._build_react_item_view(chat_id, trig)
                 await self._safe_edit_panel(bot, chat_id, callback.message.message_id, text, kb)
                 await callback.answer()
                 return
 
             if action in ("em", "tx", "st"):
-                mode_map = {"em": "emoji", "tx": "text", "st": "sticker"}
-                mode = mode_map[action]
-                self._pending_react[(chat_id, uid)] = {
+                mode = {"em": "emoji", "tx": "text", "st": "sticker"}[action]
+                self._pending_input[(chat_id, uid)] = {
+                    "kind": "react",
                     "mode": mode,
-                    "trig": trig,
+                    "target": trig,
                     "panel_msg_id": callback.message.message_id,
                     "expires": time.time() + 120,
                 }
@@ -1152,9 +1183,7 @@ class SentinelRoseHandlers:
                 elif mode == "sticker":
                     prompt = (
                         f"🎭 <b>{_sc('SEND STICKER REPLY')}</b> for <code>{html.escape(trig)}</code>\n"
-                        f"<blockquote>"
-                        f"Send any <b>sticker</b> (static, animated, video, or Premium) in this chat now."
-                        f"</blockquote>"
+                        f"<blockquote>Send any <b>sticker</b> (static, animated, video, or Premium) in this chat now.</blockquote>"
                     )
                 else:
                     prompt = (
@@ -1193,7 +1222,6 @@ class SentinelRoseHandlers:
                     saved = await self.db.upsert_filter(chat_id, trig, sticker_id="", added_by=uid)
                     msg_n = "Sticker cleared."
 
-                # Remove row if nothing remains attached
                 if not any((saved.get("reply_text"), saved.get("sticker_id"), saved.get("react_emoji"), saved.get("react_custom_id"))):
                     await self.db.remove_filter(chat_id, trig)
 
@@ -1207,6 +1235,74 @@ class SentinelRoseHandlers:
                 text, kb = await self._build_react_home(chat_id, notice=f"Deleted trigger '{trig}'.")
                 await self._safe_edit_panel(bot, chat_id, callback.message.message_id, text, kb)
                 await callback.answer("Trigger deleted.")
+                return
+
+        # ===== CALLBACKS: WORD BLACKLIST STUDIO =====
+        @r.callback_query(F.data.startswith("sbl:"))
+        async def cb_blacklist_studio(callback: CallbackQuery, bot: Bot):
+            if not callback.message or not callback.from_user:
+                return
+            chat_id = callback.message.chat.id
+            uid = callback.from_user.id
+
+            if not await self.is_approved_admin(bot, chat_id, uid):
+                await callback.answer("Only the owner or approved admins can manage the word blacklist.", show_alert=True)
+                return
+
+            parts = callback.data.split(":", 2)
+            action = parts[1] if len(parts) > 1 else ""
+            val = parts[2] if len(parts) > 2 else ""
+
+            if action == "close":
+                self._pending_input.pop((chat_id, uid), None)
+                try:
+                    await callback.message.delete()
+                except Exception:
+                    pass
+                await callback.answer()
+                return
+
+            if action == "home":
+                self._pending_input.pop((chat_id, uid), None)
+                text, kb = await self._build_blacklist_home(chat_id)
+                await self._safe_edit_panel(bot, chat_id, callback.message.message_id, text, kb)
+                await callback.answer()
+                return
+
+            if action == "mode" and val in {"delete", "warn", "mute", "ban"}:
+                await self.db.update_chat_settings(chat_id, blacklist_mode=val)
+                text, kb = await self._build_blacklist_home(chat_id, notice=f"Blacklist mode set to {val.upper()}.")
+                await self._safe_edit_panel(bot, chat_id, callback.message.message_id, text, kb)
+                await callback.answer(f"Mode: {val.upper()}")
+                return
+
+            if action == "rm" and val:
+                await self.db.remove_blacklist_word(chat_id, val)
+                text, kb = await self._build_blacklist_home(chat_id, notice=f"Unblocked '{val}'.")
+                await self._safe_edit_panel(bot, chat_id, callback.message.message_id, text, kb)
+                await callback.answer("Word removed.")
+                return
+
+            if action == "add":
+                self._pending_input[(chat_id, uid)] = {
+                    "kind": "bl",
+                    "mode": "add_word",
+                    "target": "",
+                    "panel_msg_id": callback.message.message_id,
+                    "expires": time.time() + 120,
+                }
+                prompt = (
+                    f"➕ <b>{_sc('ADD BLOCKED WORD')}</b>\n"
+                    f"<blockquote>"
+                    f"Send the word or phrase to blacklist (separate multiple words with commas, e.g. <code>spam, scam link</code>).\n"
+                    f"<i>Expires in 2 minutes. Send /cancel or tap Cancel below to abort.</i>"
+                    f"</blockquote>"
+                )
+                kb = InlineKeyboardMarkup(
+                    inline_keyboard=[[InlineKeyboardButton(text="✖️ Cancel", callback_data="sbl:home")]]
+                )
+                await self._safe_edit_panel(bot, chat_id, callback.message.message_id, prompt, kb)
+                await callback.answer("Send word(s) to block now!")
                 return
 
         # ===== @TGDNAbot-STYLE /info =====
@@ -1405,7 +1501,7 @@ class SentinelRoseHandlers:
             await self.db.set_info_emoji(message.chat.id, slot, emoji_html)
             await message.reply(f"✅ Updated <code>/info</code> <b>{slot}</b> icon to: {emoji_html}", parse_mode="HTML")
 
-        # ===== INTERACTIVE CUSTOM ACTION REPLY STUDIO (/change) =====
+        # ===== UNIFIED INTERACTIVE STUDIO (/change) =====
         @r.message(Command("change"), grp)
         async def cmd_change(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
@@ -1422,8 +1518,22 @@ class SentinelRoseHandlers:
 
             sub = plain_parts[1].lower().lstrip("/")
 
-            if sub == "list":
+            if sub in ("list", "menu"):
                 text, kb = await self._build_change_home(message.chat.id)
+                await message.reply(text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
+                return
+
+            if sub in ("react", "reacts", "word", "words"):
+                if len(plain_parts) >= 3 and plain_parts[2].strip():
+                    trig = self._clean_trigger(plain_parts[2].split()[0])
+                    text, kb = await self._build_react_item_view(message.chat.id, trig)
+                else:
+                    text, kb = await self._build_react_home(message.chat.id)
+                await message.reply(text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
+                return
+
+            if sub in ("blacklist", "block", "bl"):
+                text, kb = await self._build_blacklist_home(message.chat.id)
                 await message.reply(text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
                 return
 
@@ -1439,7 +1549,7 @@ class SentinelRoseHandlers:
             if sub not in EDITABLE_CMDS:
                 await message.reply(
                     f"❌ <code>/{html.escape(sub)}</code> is not editable.\n"
-                    "Send <code>/change</code> to open the interactive button menu.",
+                    "Send <code>/change</code> to open the interactive studio.",
                     parse_mode="HTML",
                 )
                 return
@@ -1495,7 +1605,7 @@ class SentinelRoseHandlers:
             cmd = parts[2] if len(parts) > 2 else ""
 
             if action == "close":
-                self._pending_change.pop((chat_id, uid), None)
+                self._pending_input.pop((chat_id, uid), None)
                 try:
                     await callback.message.delete()
                 except Exception:
@@ -1504,7 +1614,7 @@ class SentinelRoseHandlers:
                 return
 
             if action == "home":
-                self._pending_change.pop((chat_id, uid), None)
+                self._pending_input.pop((chat_id, uid), None)
                 text, kb = await self._build_change_home(chat_id)
                 await self._safe_edit_panel(bot, chat_id, callback.message.message_id, text, kb)
                 await callback.answer()
@@ -1515,14 +1625,14 @@ class SentinelRoseHandlers:
                 return
 
             if action == "cmd":
-                self._pending_change.pop((chat_id, uid), None)
+                self._pending_input.pop((chat_id, uid), None)
                 text, kb = await self._build_change_cmd_view(chat_id, cmd)
                 await self._safe_edit_panel(bot, chat_id, callback.message.message_id, text, kb)
                 await callback.answer()
                 return
 
             if action == "cancel":
-                self._pending_change.pop((chat_id, uid), None)
+                self._pending_input.pop((chat_id, uid), None)
                 text, kb = await self._build_change_cmd_view(chat_id, cmd, notice="Cancelled.")
                 await self._safe_edit_panel(bot, chat_id, callback.message.message_id, text, kb)
                 await callback.answer()
@@ -1530,9 +1640,10 @@ class SentinelRoseHandlers:
 
             if action in ("settext", "setsticker"):
                 mode = "text" if action == "settext" else "sticker"
-                self._pending_change[(chat_id, uid)] = {
-                    "cmd": cmd,
+                self._pending_input[(chat_id, uid)] = {
+                    "kind": "change",
                     "mode": mode,
+                    "target": cmd,
                     "panel_msg_id": callback.message.message_id,
                     "expires": time.time() + 120,
                 }
@@ -1870,13 +1981,8 @@ class SentinelRoseHandlers:
         async def cmd_blacklist(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            words = await self.db.list_blacklist_words(message.chat.id)
-            st = await self.db.get_chat_settings(message.chat.id)
-            if not words:
-                await message.reply(f"No blacklisted words yet. Current mode: <b>{st['blacklist_mode']}</b>", parse_mode="HTML")
-                return
-            listed = ", ".join(f"<code>{html.escape(w)}</code>" for w in words)
-            await message.reply(f"🚫 <b>Blacklisted Words</b> (mode: <b>{st['blacklist_mode']}</b>):\n{listed}", parse_mode="HTML")
+            text, kb = await self._build_blacklist_home(message.chat.id)
+            await message.reply(text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
 
         @r.message(Command("blacklistmode"), grp)
         async def cmd_blacklistmode(message: Message, bot: Bot):
@@ -1901,7 +2007,7 @@ class SentinelRoseHandlers:
 
             if not plain_arg:
                 await message.reply(
-                    "Usage:\n• <code>/filter rules Be respectful!</code>\n• Or reply to a message/sticker with <code>/filter rules</code>\n• Tip: Use <code>/react</code> for the interactive button studio!",
+                    "Usage:\n• <code>/filter rules Be respectful!</code>\n• Or reply to a message/sticker with <code>/filter rules</code>\n• Tip: Open <code>/change</code> → <b>⚡ Word Reactions</b> for the interactive studio!",
                     parse_mode="HTML",
                 )
                 return
