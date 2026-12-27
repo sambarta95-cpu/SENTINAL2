@@ -15,7 +15,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     Message,
 )
-from sentinel_db import SentinelDB
+from sentinel_db import SentinelDB, calc_level
 
 
 def _parse_id_set(env_name: str) -> set[int]:
@@ -32,7 +32,6 @@ def _parse_duration(token: str) -> Optional[timedelta]:
     return {"s": timedelta(seconds=val), "m": timedelta(minutes=val), "h": timedelta(hours=val), "d": timedelta(days=val)}[unit]
 
 
-# Unicode small-caps converter for @TGDNAbot-style /info cards
 _SMALL_CAPS = str.maketrans(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
     "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ",
@@ -43,7 +42,6 @@ def _sc(text: str) -> str:
     return text.translate(_SMALL_CAPS)
 
 
-# Estimated Telegram account creation date from User ID ranges (classic TGDNAbot style)
 _ID_TIMELINE = [
     (100_000_000, "2013 – 2015"),
     (250_000_000, "2015 – 2016"),
@@ -66,7 +64,6 @@ def _estimate_account_age(user_id: int) -> str:
     return "~2026"
 
 
-# Commands editable via /change
 EDITABLE_CMDS = {
     "ban", "unban", "kick", "mute", "unmute",
     "warn", "resetwarns", "fban", "unfban", "del", "purge",
@@ -153,7 +150,7 @@ class SentinelRoseHandlers:
             return False
 
     async def _extract_target(self, message: Message) -> tuple[Optional[int], str, str]:
-        """Resolves reply, numeric user_id, or @username -> (user_id, display_name, remaining_text)."""
+        """Resolves reply, text_mention, numeric user_id, or @username -> (user_id, display_name, remaining_text)."""
         raw = (message.text or "").strip()
         parts = raw.split(maxsplit=1)
         rest = parts[1].strip() if len(parts) > 1 else ""
@@ -161,6 +158,11 @@ class SentinelRoseHandlers:
         if message.reply_to_message and message.reply_to_message.from_user:
             u = message.reply_to_message.from_user
             return u.id, u.full_name, rest
+
+        for ent in (message.entities or []):
+            if ent.type == "text_mention" and ent.user:
+                after = raw[ent.offset + ent.length :].strip()
+                return ent.user.id, ent.user.full_name, after
 
         if rest:
             first, *tail = rest.split(maxsplit=1)
@@ -173,6 +175,71 @@ class SentinelRoseHandlers:
                     return int(found["user_id"]), found["display_name"] or first, trailing
 
         return None, "", rest
+
+    async def _resolve_info_target(self, message: Message, bot: Bot) -> tuple[Optional[int], Any, Optional[str]]:
+        """
+        Resolves /info target including users OUTSIDE the group:
+        1. Clickable text_mention
+        2. Numeric User ID (/info 123456789)
+        3. @username (global Sentinel DB -> Bot API get_chat)
+        4. Reply to forwarded message (inspects original outside sender) or normal reply
+        5. Self fallback (only when no args & no reply)
+        Returns (uid, tg_user_or_none, error_message_or_none).
+        """
+        raw = (message.text or "").strip()
+        parts = raw.split(maxsplit=1)
+        arg = parts[1].strip().split()[0] if len(parts) > 1 and parts[1].strip() else ""
+
+        # 1. Clickable mention without username
+        for ent in (message.entities or []):
+            if ent.type == "text_mention" and ent.user:
+                return ent.user.id, ent.user, None
+
+        # 2. Explicit argument provided (/info <id> or /info @username)
+        if arg:
+            if arg.lstrip("-").isdigit():
+                return int(arg), None, None
+
+            if arg.startswith("@") and len(arg) > 1:
+                # Search current group + all other Sentinel groups
+                found = await self.db.find_user_by_username(message.chat.id, arg)
+                if found:
+                    return int(found["user_id"]), None, None
+                # Fallback: ask Telegram Bot API directly (works for public chats/channels or cached users)
+                try:
+                    c = await bot.get_chat(arg)
+                    return int(c.id), None, None
+                except Exception:
+                    return None, None, (
+                        f"❌ Couldn't look up <code>{html.escape(arg)}</code> because they haven't interacted in any Sentinel group yet.\n"
+                        "<b>How to inspect users outside this group:</b>\n"
+                        "• Pass their numeric ID: <code>/info 123456789</code>\n"
+                        "• Or <b>forward</b> any message from them here and reply <code>/info</code>"
+                    )
+
+            return None, None, "Usage: <code>/info</code>, reply <code>/info</code>, <code>/info @username</code>, or <code>/info &lt;user_id&gt;</code>"
+
+        # 3. Replied message (supports forwarded messages from outside users!)
+        if message.reply_to_message:
+            rep = message.reply_to_message
+            f_origin = getattr(rep, "forward_origin", None)
+            if f_origin is not None:
+                sender_user = getattr(f_origin, "sender_user", None)
+                if sender_user is not None:
+                    return sender_user.id, sender_user, None
+                hidden_name = getattr(f_origin, "sender_user_name", None)
+                if hidden_name:
+                    return None, None, (
+                        f"🔒 <b>{html.escape(hidden_name)}</b> has Forward Privacy enabled, so Telegram hides their User ID.\n"
+                        "Pass their numeric ID directly with <code>/info &lt;user_id&gt;</code> instead."
+                    )
+            if rep.from_user:
+                return rep.from_user.id, rep.from_user, None
+
+        # 4. Self fallback
+        if message.from_user:
+            return message.from_user.id, message.from_user, None
+        return None, None, "Could not determine user."
 
     # ---------- CUSTOM REPLY ENGINE (/change) ----------
     def _format_custom_template(
@@ -192,7 +259,6 @@ class SentinelRoseHandlers:
         safe_reason = html.escape(reason.strip()) if reason and reason.strip() else ""
         has_reason_var = "{reason}" in template
 
-        # If no reason was supplied, cleanly strip any line containing only a label + {reason}
         if not safe_reason and has_reason_var:
             lines = template.splitlines()
             cleaned_lines = []
@@ -222,7 +288,6 @@ class SentinelRoseHandlers:
 
         rendered = re.sub(r"[ \t]{2,}", " ", rendered).strip()
 
-        # If reason was provided AND template didn't include {reason}, append it cleanly right after!
         if safe_reason and not has_reason_var:
             rendered = f"{rendered}\n📝 <b>Reason:</b> {safe_reason}" if rendered else f"📝 <b>Reason:</b> {safe_reason}"
 
@@ -247,7 +312,6 @@ class SentinelRoseHandlers:
         sticker_id = (custom.get("sticker_id") or "").strip() if custom else ""
         raw_tpl = (custom.get("text_html") or "").strip() if custom else ""
 
-        # Fall back to default text only if neither custom text nor sticker was saved
         if not raw_tpl and not sticker_id:
             raw_tpl = DEFAULT_REPLIES.get(cmd_name, "✅ Done.")
 
@@ -269,7 +333,6 @@ class SentinelRoseHandlers:
                 chat_title=message.chat.title or "Group",
             )
         elif reason and reason.strip():
-            # Sticker-only reply, but a reason was given -> show the reason below the sticker
             text_out = f"📝 <b>Reason:</b> {html.escape(reason.strip())}"
 
         sent_msgs: list[Message] = []
@@ -290,7 +353,6 @@ class SentinelRoseHandlers:
                 else:
                     sent_msgs.append(await bot.send_message(message.chat.id, text_out, parse_mode="HTML", disable_web_page_preview=True))
             except Exception:
-                # Safe plain fallback if custom HTML had malformed tags
                 plain = re.sub(r"<[^>]+>", "", text_out)
                 sent_msgs.append(await bot.send_message(message.chat.id, plain))
 
@@ -422,52 +484,51 @@ class SentinelRoseHandlers:
                     except Exception:
                         pass
 
-        # ===== @TGDNAbot-STYLE /info & /infoemoji =====
+        # ===== @TGDNAbot-STYLE /info (Works for Inside & Outside Group Users) =====
         @r.message(Command("info"), grp)
         async def cmd_info(message: Message, bot: Bot):
             chat_id = message.chat.id
-            uid, fallback_name, _ = await self._extract_target(message)
+            uid, tg_user, err_msg = await self._resolve_info_target(message, bot)
+            if err_msg or not uid:
+                await message.reply(err_msg or "User not found.", parse_mode="HTML")
+                return
 
-            if not uid:
-                if not message.from_user:
-                    return
-                uid = message.from_user.id
-                fallback_name = message.from_user.full_name
-
-            # Gather Telegram member + full chat info
-            tg_user = None
-            status_label = "Member"
+            status_label = "Outside Group"
             custom_title = ""
             bio = ""
             photo_file_id = None
             photo_count = 0
+            chat_obj = None
 
+            # 1. Check membership inside current group
             try:
                 cm = await bot.get_chat_member(chat_id, uid)
-                tg_user = cm.user
+                if cm.user:
+                    tg_user = cm.user
                 if cm.status == ChatMemberStatus.CREATOR:
                     status_label = "Owner"
                 elif cm.status == ChatMemberStatus.ADMINISTRATOR:
                     status_label = "Admin"
+                elif cm.status == ChatMemberStatus.MEMBER:
+                    status_label = "Member"
                 elif cm.status == ChatMemberStatus.RESTRICTED:
                     status_label = "Muted / Restricted"
                 elif cm.status == ChatMemberStatus.KICKED:
                     status_label = "Banned"
                 elif cm.status == ChatMemberStatus.LEFT:
-                    status_label = "Former Member"
+                    status_label = "Outside Group (Left)"
                 custom_title = getattr(cm, "custom_title", "") or ""
             except Exception:
-                if message.reply_to_message and message.reply_to_message.from_user and message.reply_to_message.from_user.id == uid:
-                    tg_user = message.reply_to_message.from_user
-                elif message.from_user and message.from_user.id == uid:
-                    tg_user = message.from_user
+                status_label = "Outside Group"
 
+            # 2. Fetch full user profile via get_chat (works even for users outside this group)
             try:
                 chat_obj = await bot.get_chat(uid)
-                bio = (chat_obj.bio or "").strip()
+                bio = (getattr(chat_obj, "bio", "") or "").strip()
             except Exception:
-                pass
+                chat_obj = None
 
+            # 3. Profile photo (try user profile photos first, then get_chat photo fallback)
             try:
                 photos = await bot.get_user_profile_photos(uid, limit=1)
                 photo_count = photos.total_count
@@ -475,14 +536,56 @@ class SentinelRoseHandlers:
                     photo_file_id = photos.photos[0][-1].file_id
             except Exception:
                 pass
+            if not photo_file_id and chat_obj and getattr(chat_obj, "photo", None):
+                photo_file_id = chat_obj.photo.big_file_id
+                photo_count = max(photo_count, 1)
 
-            full_name = tg_user.full_name if tg_user else (fallback_name or f"User {uid}")
-            username = (tg_user.username if tg_user else "") or ""
+            # 4. Global DB lookup (recovers name, username & global msgs for outside users seen elsewhere)
+            db_name = ""
+            db_username = ""
+            global_msgs = 0
+            global_rep = 0
+            if self.db.pool:
+                try:
+                    async with self.db.pool.acquire() as conn:
+                        g_row = await conn.fetchrow("""
+                            SELECT
+                                COALESCE(SUM(legacy_messages + live_messages), 0) AS g_msgs,
+                                COALESCE(SUM(legacy_rep + live_rep), 0) AS g_rep,
+                                (SELECT display_name FROM sentinel_members WHERE user_id=$1 ORDER BY last_seen DESC LIMIT 1) AS last_name,
+                                (SELECT username FROM sentinel_members WHERE user_id=$1 AND username <> '' ORDER BY last_seen DESC LIMIT 1) AS last_user
+                            FROM sentinel_members WHERE user_id=$1
+                        """, uid)
+                        if g_row:
+                            global_msgs = int(g_row["g_msgs"] or 0)
+                            global_rep = int(g_row["g_rep"] or 0)
+                            db_name = g_row["last_name"] or ""
+                            db_username = g_row["last_user"] or ""
+                except Exception:
+                    pass
+
+            # Build best available identity from tg_user -> chat_obj -> global DB
+            chat_name = ""
+            if chat_obj:
+                chat_name = " ".join(p for p in (getattr(chat_obj, "first_name", None), getattr(chat_obj, "last_name", None)) if p) or (getattr(chat_obj, "title", "") or "")
+
+            full_name = (
+                (tg_user.full_name if tg_user else "")
+                or chat_name
+                or db_name
+                or f"User {uid}"
+            )
+            username = (
+                (tg_user.username if tg_user else "")
+                or (getattr(chat_obj, "username", "") if chat_obj else "")
+                or db_username
+                or ""
+            )
             is_premium = bool(getattr(tg_user, "is_premium", False)) if tg_user else False
             is_bot = bool(getattr(tg_user, "is_bot", False)) if tg_user else False
             lang_code = (getattr(tg_user, "language_code", "") or "").upper() if tg_user else ""
 
-            # Sentinel DB stats & security flags
+            # Sentinel stats & moderation standing
             rank_data = await self.db.get_user_rank(chat_id, uid)
             is_approved = await self.db.is_approved(chat_id, uid)
             is_rose_adm = await self.db.is_rose_admin(chat_id, uid)
@@ -491,7 +594,6 @@ class SentinelRoseHandlers:
             st = await self.db.get_chat_settings(chat_id)
             warn_limit = st.get("warn_limit", 3)
 
-            # Merge custom premium emojis if configured
             custom_e = await self.db.get_info_emojis(chat_id)
             e = {**DEFAULT_INFO_EMOJIS, **custom_e}
 
@@ -503,11 +605,20 @@ class SentinelRoseHandlers:
             if is_approved:
                 role_badges.append("Approved")
 
-            lvl = rank_data["level"] if rank_data else 1
-            rank_txt = f"#{rank_data['rank']}/{rank_data['total_members']}" if rank_data else "Unranked"
-            chat_msgs = f"{rank_data['total_messages']:,}" if rank_data else "0"
-            global_msgs = f"{rank_data['global_messages']:,}" if rank_data else "0"
-            rep_pts = f"{rank_data['rep']:,}" if rank_data else "0"
+            if rank_data:
+                lvl = rank_data["level"]
+                rank_txt = f"#{rank_data['rank']}/{rank_data['total_members']}"
+                chat_msgs = f"{rank_data['total_messages']:,}"
+                g_msgs_txt = f"{max(global_msgs, rank_data['global_messages']):,}"
+                rep_pts = f"{rank_data['rep']:,}"
+            else:
+                lvl = calc_level(global_msgs)["level"] if global_msgs > 0 else 1
+                rank_txt = "Not in chat" if status_label.startswith("Outside") else "Unranked"
+                chat_msgs = "0"
+                g_msgs_txt = f"{global_msgs:,}"
+                rep_pts = f"{global_rep:,}"
+
+            acct_type = "Bot 🤖" if is_bot else ("Telegram Premium ✨" if is_premium else ("Standard" if tg_user else "External Account"))
 
             lines = [
                 f"{e['header']} <b>{_sc('USER DNA DOSSIER')}</b>",
@@ -515,7 +626,7 @@ class SentinelRoseHandlers:
                 f"{e['user']} <b>{_sc('Name')}:</b> {_mention(uid, full_name)}\n"
                 f"{e['id']} <b>{_sc('ID')}:</b> <code>{uid}</code>\n"
                 f"{e['tag']} <b>{_sc('Username')}:</b> {f'@{html.escape(username)}' if username else '<i>None</i>'}\n"
-                f"{e['premium']} <b>{_sc('Account')}:</b> {'Bot 🤖' if is_bot else ('Telegram Premium ✨' if is_premium else 'Standard')}"
+                f"{e['premium']} <b>{_sc('Account')}:</b> {acct_type}"
                 + (f"  •  <code>{html.escape(lang_code)}</code>" if lang_code else "") + "\n"
                 f"{e['age']} <b>{_sc('Est. Created')}:</b> <code>{_estimate_account_age(uid)}</code>"
                 + (f"  •  <b>{_sc('PFP')}:</b> {photo_count}" if photo_count else "")
@@ -523,7 +634,7 @@ class SentinelRoseHandlers:
                 f"<blockquote>"
                 f"{e['role']} <b>{_sc('Group Role')}:</b> {' · '.join(role_badges)}\n"
                 f"{e['stats']} <b>{_sc('Sentinel Rank')}:</b> <b>{rank_txt}</b>  •  <code>LVL {lvl}</code>\n"
-                f"{e['rep']} <b>{_sc('Activity')}:</b> <b>{chat_msgs}</b> msgs  •  <b>{global_msgs}</b> global  •  <b>{rep_pts}</b> rep\n"
+                f"{e['rep']} <b>{_sc('Activity')}:</b> <b>{chat_msgs}</b> msgs  •  <b>{g_msgs_txt}</b> global  •  <b>{rep_pts}</b> rep\n"
                 f"{e['shield']} <b>{_sc('Standing')}:</b> Warns <code>{warns}/{warn_limit}</code>  •  "
                 f"{'🚫 <b>FED-BANNED</b>' if fban else '✅ Clean'}"
                 + "</blockquote>",
@@ -534,8 +645,9 @@ class SentinelRoseHandlers:
                 lines.append(f"<blockquote>{e['bio']} <b>{_sc('Bio')}:</b> <i>{short_bio}</i></blockquote>")
 
             dossier = "\n".join(lines)
+            profile_url = f"https://t.me/{username}" if username else f"tg://user?id={uid}"
             kb = InlineKeyboardMarkup(
-                inline_keyboard=[[InlineKeyboardButton(text=f"👤 {_sc('Open Profile')}", url=f"tg://user?id={uid}")]]
+                inline_keyboard=[[InlineKeyboardButton(text=f"👤 {_sc('Open Profile')}", url=profile_url)]]
             )
 
             if photo_file_id and len(dossier) <= 1020:
@@ -648,7 +760,6 @@ class SentinelRoseHandlers:
                 )
                 return
 
-            # Extract everything after `/change <cmd>` preserving HTML + <tg-emoji>
             inline_html = re.sub(r"^/?" + re.escape(sub) + r"\s*", "", rest_html, count=1, flags=re.IGNORECASE).strip()
 
             if inline_html.lower() == "reset":
@@ -1056,7 +1167,6 @@ class SentinelRoseHandlers:
                 except Exception:
                     pass
 
-            # Post reply if a custom /del message is set OR if a reason was supplied
             custom = await self.db.get_custom_reply(message.chat.id, "del")
             if custom or reason:
                 await self._send_action_reply(
