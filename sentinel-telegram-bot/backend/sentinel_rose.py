@@ -1,12 +1,20 @@
+import asyncio
+import html
 import os
 import re
 import shlex
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatMemberStatus, ChatType
 from aiogram.filters import Command
-from aiogram.types import ChatMemberUpdated, ChatPermissions, Message
+from aiogram.types import (
+    ChatMemberUpdated,
+    ChatPermissions,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 from sentinel_db import SentinelDB
 
 
@@ -24,6 +32,74 @@ def _parse_duration(token: str) -> Optional[timedelta]:
     return {"s": timedelta(seconds=val), "m": timedelta(minutes=val), "h": timedelta(hours=val), "d": timedelta(days=val)}[unit]
 
 
+# Unicode small-caps converter for @TGDNAbot-style /info cards
+_SMALL_CAPS = str.maketrans(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ",
+)
+
+
+def _sc(text: str) -> str:
+    return text.translate(_SMALL_CAPS)
+
+
+# Estimated Telegram account creation date from User ID ranges (classic TGDNAbot style)
+_ID_TIMELINE = [
+    (100_000_000, "2013 – 2015"),
+    (250_000_000, "2015 – 2016"),
+    (450_000_000, "2017"),
+    (750_000_000, "2018"),
+    (1_050_000_000, "2019"),
+    (1_550_000_000, "2020"),
+    (2_200_000_000, "2021"),
+    (5_600_000_000, "2022"),
+    (6_500_000_000, "2023"),
+    (7_500_000_000, "2024"),
+    (8_300_000_000, "2025"),
+]
+
+
+def _estimate_account_age(user_id: int) -> str:
+    for threshold, label in _ID_TIMELINE:
+        if user_id < threshold:
+            return f"~{label}"
+    return "~2026"
+
+
+# Commands editable via /change
+EDITABLE_CMDS = {
+    "ban", "unban", "kick", "mute", "unmute",
+    "warn", "resetwarns", "fban", "unfban", "del", "purge",
+}
+
+DEFAULT_REPLIES: dict[str, str] = {
+    "ban": "🔨 <b>Banned</b> {user}",
+    "unban": "✅ <b>Unbanned</b> {user}",
+    "kick": "👢 <b>Kicked</b> {user}",
+    "mute": "🔇 <b>Muted</b> {user} {duration}",
+    "unmute": "🔊 <b>Unmuted</b> {user}",
+    "warn": "⚠️ <b>Warned</b> {user} ({warns}/{limit})",
+    "resetwarns": "✅ <b>Cleared warnings</b> for {user}",
+    "fban": "🌐 <b>Federated Ban Applied</b>\nUser: {user} (<code>{id}</code>)",
+    "unfban": "✅ Removed {user} (<code>{id}</code>) from federation ban list.",
+    "del": "🗑 <b>Deleted message</b> from {user}",
+    "purge": "🧹 <b>Purge complete.</b>",
+}
+
+DEFAULT_INFO_EMOJIS: dict[str, str] = {
+    "header": "🧬",
+    "id": "🆔",
+    "user": "👤",
+    "tag": "🔗",
+    "premium": "⭐",
+    "age": "📅",
+    "role": "👑",
+    "stats": "📊",
+    "rep": "⚡",
+    "shield": "🛡",
+    "bio": "📝",
+}
+
 UNMUTE_PERMS = ChatPermissions(
     can_send_messages=True,
     can_send_audios=True,
@@ -36,6 +112,13 @@ UNMUTE_PERMS = ChatPermissions(
     can_send_other_messages=True,
     can_add_web_page_previews=True,
 )
+
+
+def _mention(user_id: Optional[int], name: str) -> str:
+    safe = html.escape(name or "Member")
+    if user_id:
+        return f'<a href="tg://user?id={user_id}"><b>{safe}</b></a>'
+    return f"<b>{safe}</b>"
 
 
 class SentinelRoseHandlers:
@@ -56,7 +139,6 @@ class SentinelRoseHandlers:
             return False
 
     async def is_approved_admin(self, bot: Bot, chat_id: int, user_id: int) -> bool:
-        """Owner OR an admin explicitly approved by the owner with /grantadmin."""
         if await self.is_owner(bot, chat_id, user_id):
             return True
         return await self.db.is_rose_admin(chat_id, user_id)
@@ -70,8 +152,8 @@ class SentinelRoseHandlers:
         except Exception:
             return False
 
-    def _extract_target(self, message: Message) -> tuple[Optional[int], str, str]:
-        """Returns (target_user_id, target_name, remaining_args_text)."""
+    async def _extract_target(self, message: Message) -> tuple[Optional[int], str, str]:
+        """Resolves reply, numeric user_id, or @username -> (user_id, display_name, remaining_text)."""
         raw = (message.text or "").strip()
         parts = raw.split(maxsplit=1)
         rest = parts[1].strip() if len(parts) > 1 else ""
@@ -82,17 +164,148 @@ class SentinelRoseHandlers:
 
         if rest:
             first, *tail = rest.split(maxsplit=1)
+            trailing = tail[0].strip() if tail else ""
             if first.isdigit():
-                return int(first), f"User {first}", (tail[0].strip() if tail else "")
+                return int(first), f"User {first}", trailing
+            if first.startswith("@") and len(first) > 1:
+                found = await self.db.find_user_by_username(message.chat.id, first)
+                if found:
+                    return int(found["user_id"]), found["display_name"] or first, trailing
 
         return None, "", rest
 
+    # ---------- CUSTOM REPLY ENGINE (/change) ----------
+    def _format_custom_template(
+        self,
+        template: str,
+        *,
+        target_id: Optional[int] = None,
+        target_name: str = "",
+        admin_id: Optional[int] = None,
+        admin_name: str = "",
+        reason: str = "",
+        duration: str = "",
+        warns: int = 0,
+        limit: int = 3,
+        chat_title: str = "",
+    ) -> str:
+        safe_reason = html.escape(reason.strip()) if reason and reason.strip() else ""
+        has_reason_var = "{reason}" in template
+
+        # If no reason was supplied, cleanly strip any line containing only a label + {reason}
+        if not safe_reason and has_reason_var:
+            lines = template.splitlines()
+            cleaned_lines = []
+            for line in lines:
+                if "{reason}" in line:
+                    stripped = re.sub(r"(?i)(reason\s*[:\-–—]?\s*)?\{reason\}", "", line).strip(" -:|")
+                    if stripped:
+                        cleaned_lines.append(stripped)
+                else:
+                    cleaned_lines.append(line)
+            template = "\n".join(cleaned_lines)
+
+        replacements = {
+            "{user}": _mention(target_id, target_name),
+            "{name}": html.escape(target_name or "Member"),
+            "{id}": str(target_id or ""),
+            "{admin}": _mention(admin_id, admin_name),
+            "{reason}": safe_reason,
+            "{duration}": html.escape(duration or ""),
+            "{warns}": str(warns),
+            "{limit}": str(limit),
+            "{chat}": html.escape(chat_title or "Group"),
+        }
+        rendered = template
+        for k, v in replacements.items():
+            rendered = rendered.replace(k, v)
+
+        rendered = re.sub(r"[ \t]{2,}", " ", rendered).strip()
+
+        # If reason was provided AND template didn't include {reason}, append it cleanly right after!
+        if safe_reason and not has_reason_var:
+            rendered = f"{rendered}\n📝 <b>Reason:</b> {safe_reason}" if rendered else f"📝 <b>Reason:</b> {safe_reason}"
+
+        return rendered
+
+    async def _send_action_reply(
+        self,
+        bot: Bot,
+        message: Message,
+        cmd_name: str,
+        *,
+        target_id: Optional[int] = None,
+        target_name: str = "",
+        reason: str = "",
+        duration: str = "",
+        warns: int = 0,
+        limit: int = 3,
+        reply_to_msg: bool = True,
+        auto_delete_sec: int = 0,
+    ) -> None:
+        custom = await self.db.get_custom_reply(message.chat.id, cmd_name)
+        sticker_id = (custom.get("sticker_id") or "").strip() if custom else ""
+        raw_tpl = (custom.get("text_html") or "").strip() if custom else ""
+
+        # Fall back to default text only if neither custom text nor sticker was saved
+        if not raw_tpl and not sticker_id:
+            raw_tpl = DEFAULT_REPLIES.get(cmd_name, "✅ Done.")
+
+        admin_id = message.from_user.id if message.from_user else None
+        admin_name = message.from_user.full_name if message.from_user else "Admin"
+
+        text_out = ""
+        if raw_tpl:
+            text_out = self._format_custom_template(
+                raw_tpl,
+                target_id=target_id,
+                target_name=target_name,
+                admin_id=admin_id,
+                admin_name=admin_name,
+                reason=reason,
+                duration=duration,
+                warns=warns,
+                limit=limit,
+                chat_title=message.chat.title or "Group",
+            )
+        elif reason and reason.strip():
+            # Sticker-only reply, but a reason was given -> show the reason below the sticker
+            text_out = f"📝 <b>Reason:</b> {html.escape(reason.strip())}"
+
+        sent_msgs: list[Message] = []
+
+        if sticker_id:
+            try:
+                if reply_to_msg:
+                    sent_msgs.append(await message.reply_sticker(sticker_id))
+                else:
+                    sent_msgs.append(await bot.send_sticker(message.chat.id, sticker_id))
+            except Exception:
+                pass
+
+        if text_out:
+            try:
+                if reply_to_msg:
+                    sent_msgs.append(await message.reply(text_out, parse_mode="HTML", disable_web_page_preview=True))
+                else:
+                    sent_msgs.append(await bot.send_message(message.chat.id, text_out, parse_mode="HTML", disable_web_page_preview=True))
+            except Exception:
+                # Safe plain fallback if custom HTML had malformed tags
+                plain = re.sub(r"<[^>]+>", "", text_out)
+                sent_msgs.append(await bot.send_message(message.chat.id, plain))
+
+        if auto_delete_sec > 0 and sent_msgs:
+            async def _cleanup(msgs: list[Message]):
+                await asyncio.sleep(auto_delete_sec)
+                for m in msgs:
+                    try:
+                        await m.delete()
+                    except Exception:
+                        pass
+            asyncio.create_task(_cleanup(sent_msgs))
+
     # ---------- RUNTIME CHECKS ON EVERY GROUP MESSAGE ----------
     async def check_incoming_message(self, message: Message, bot: Bot) -> bool:
-        """
-        Runs federation-ban enforcement, word blacklist, and custom /filter auto-replies.
-        Returns True if the message was moderated (deleted/banned) so further handlers stop.
-        """
         if not message.from_user or message.from_user.is_bot:
             return False
 
@@ -112,7 +325,7 @@ class SentinelRoseHandlers:
                     await bot.ban_chat_member(chat_id, uid)
                     await bot.send_message(
                         chat_id,
-                        f"🚫 <b>Fed-Banned User Removed:</b> {message.from_user.full_name}\nReason: {fban['reason']}",
+                        f"🚫 <b>Fed-Banned User Removed:</b> {html.escape(message.from_user.full_name)}\nReason: {html.escape(fban['reason'])}",
                         parse_mode="HTML",
                     )
                 except Exception:
@@ -122,7 +335,7 @@ class SentinelRoseHandlers:
         if not text or text.startswith("/"):
             return False
 
-        # 2. Word Blacklist (skips group admins, owner-approved admins, and /approve users)
+        # 2. Word Blacklist
         exempt = await self.is_tg_admin(bot, chat_id, uid) or await self.db.is_approved(chat_id, uid)
         if not exempt:
             blocked = await self.db.list_blacklist_words(chat_id)
@@ -138,6 +351,7 @@ class SentinelRoseHandlers:
                     await message.delete()
                 except Exception:
                     pass
+                safe_name = html.escape(message.from_user.full_name)
                 if mode == "warn":
                     cnt = await self.db.add_manual_warn(chat_id, uid, f"Blacklisted word: {matched_word}")
                     limit = settings.get("warn_limit", 3)
@@ -148,24 +362,24 @@ class SentinelRoseHandlers:
                                 until_date=datetime.now(timezone.utc) + timedelta(hours=1),
                             )
                             await self.db.reset_manual_warns(chat_id, uid)
-                            await bot.send_message(chat_id, f"🔇 <b>{message.from_user.full_name}</b> muted for 1h ({cnt}/{limit} warns).", parse_mode="HTML")
+                            await bot.send_message(chat_id, f"🔇 <b>{safe_name}</b> muted for 1h ({cnt}/{limit} warns).", parse_mode="HTML")
                         except Exception:
                             pass
                     else:
-                        await bot.send_message(chat_id, f"⚠️ <b>{message.from_user.full_name}</b> warned ({cnt}/{limit}) for using a blocked word.", parse_mode="HTML")
+                        await bot.send_message(chat_id, f"⚠️ <b>{safe_name}</b> warned ({cnt}/{limit}) for using a blocked word.", parse_mode="HTML")
                 elif mode == "mute":
                     try:
                         await bot.restrict_chat_member(
                             chat_id, uid, permissions=ChatPermissions(can_send_messages=False),
                             until_date=datetime.now(timezone.utc) + timedelta(hours=1),
                         )
-                        await bot.send_message(chat_id, f"🔇 <b>{message.from_user.full_name}</b> muted for 1h (blacklisted word).", parse_mode="HTML")
+                        await bot.send_message(chat_id, f"🔇 <b>{safe_name}</b> muted for 1h (blacklisted word).", parse_mode="HTML")
                     except Exception:
                         pass
                 elif mode == "ban":
                     try:
                         await bot.ban_chat_member(chat_id, uid)
-                        await bot.send_message(chat_id, f"🔨 <b>{message.from_user.full_name}</b> banned (blacklisted word).", parse_mode="HTML")
+                        await bot.send_message(chat_id, f"🔨 <b>{safe_name}</b> banned (blacklisted word).", parse_mode="HTML")
                     except Exception:
                         pass
                 return True
@@ -176,9 +390,12 @@ class SentinelRoseHandlers:
             trig = flt["trigger_word"]
             if re.search(r"(?<!\w)" + re.escape(trig) + r"(?!\w)", text, re.IGNORECASE):
                 try:
-                    await message.reply(flt["reply_text"])
+                    await message.reply(flt["reply_text"], parse_mode="HTML")
                 except Exception:
-                    pass
+                    try:
+                        await message.reply(flt["reply_text"])
+                    except Exception:
+                        pass
                 break
 
         return False
@@ -188,7 +405,7 @@ class SentinelRoseHandlers:
         r = self.router
         grp = F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP})
 
-        # Auto-ban f-banned users immediately on join
+        # Auto-ban f-banned users on join
         @r.chat_member()
         async def on_member_join(event: ChatMemberUpdated, bot: Bot):
             if event.new_chat_member.status == ChatMemberStatus.MEMBER:
@@ -199,11 +416,281 @@ class SentinelRoseHandlers:
                         await bot.ban_chat_member(event.chat.id, u.id)
                         await bot.send_message(
                             event.chat.id,
-                            f"🚫 Auto-banned fed-banned user <b>{u.full_name}</b>.\nReason: {fban['reason']}",
+                            f"🚫 Auto-banned fed-banned user <b>{html.escape(u.full_name)}</b>.\nReason: {html.escape(fban['reason'])}",
                             parse_mode="HTML",
                         )
                     except Exception:
                         pass
+
+        # ===== @TGDNAbot-STYLE /info & /infoemoji =====
+        @r.message(Command("info"), grp)
+        async def cmd_info(message: Message, bot: Bot):
+            chat_id = message.chat.id
+            uid, fallback_name, _ = await self._extract_target(message)
+
+            if not uid:
+                if not message.from_user:
+                    return
+                uid = message.from_user.id
+                fallback_name = message.from_user.full_name
+
+            # Gather Telegram member + full chat info
+            tg_user = None
+            status_label = "Member"
+            custom_title = ""
+            bio = ""
+            photo_file_id = None
+            photo_count = 0
+
+            try:
+                cm = await bot.get_chat_member(chat_id, uid)
+                tg_user = cm.user
+                if cm.status == ChatMemberStatus.CREATOR:
+                    status_label = "Owner"
+                elif cm.status == ChatMemberStatus.ADMINISTRATOR:
+                    status_label = "Admin"
+                elif cm.status == ChatMemberStatus.RESTRICTED:
+                    status_label = "Muted / Restricted"
+                elif cm.status == ChatMemberStatus.KICKED:
+                    status_label = "Banned"
+                elif cm.status == ChatMemberStatus.LEFT:
+                    status_label = "Former Member"
+                custom_title = getattr(cm, "custom_title", "") or ""
+            except Exception:
+                if message.reply_to_message and message.reply_to_message.from_user and message.reply_to_message.from_user.id == uid:
+                    tg_user = message.reply_to_message.from_user
+                elif message.from_user and message.from_user.id == uid:
+                    tg_user = message.from_user
+
+            try:
+                chat_obj = await bot.get_chat(uid)
+                bio = (chat_obj.bio or "").strip()
+            except Exception:
+                pass
+
+            try:
+                photos = await bot.get_user_profile_photos(uid, limit=1)
+                photo_count = photos.total_count
+                if photo_count > 0:
+                    photo_file_id = photos.photos[0][-1].file_id
+            except Exception:
+                pass
+
+            full_name = tg_user.full_name if tg_user else (fallback_name or f"User {uid}")
+            username = (tg_user.username if tg_user else "") or ""
+            is_premium = bool(getattr(tg_user, "is_premium", False)) if tg_user else False
+            is_bot = bool(getattr(tg_user, "is_bot", False)) if tg_user else False
+            lang_code = (getattr(tg_user, "language_code", "") or "").upper() if tg_user else ""
+
+            # Sentinel DB stats & security flags
+            rank_data = await self.db.get_user_rank(chat_id, uid)
+            is_approved = await self.db.is_approved(chat_id, uid)
+            is_rose_adm = await self.db.is_rose_admin(chat_id, uid)
+            fban = await self.db.get_fban(uid)
+            warns = await self.db.get_manual_warns(chat_id, uid)
+            st = await self.db.get_chat_settings(chat_id)
+            warn_limit = st.get("warn_limit", 3)
+
+            # Merge custom premium emojis if configured
+            custom_e = await self.db.get_info_emojis(chat_id)
+            e = {**DEFAULT_INFO_EMOJIS, **custom_e}
+
+            role_badges = [status_label]
+            if custom_title:
+                role_badges.append(f"“{html.escape(custom_title)}”")
+            if is_rose_adm:
+                role_badges.append("Sentinel Mod")
+            if is_approved:
+                role_badges.append("Approved")
+
+            lvl = rank_data["level"] if rank_data else 1
+            rank_txt = f"#{rank_data['rank']}/{rank_data['total_members']}" if rank_data else "Unranked"
+            chat_msgs = f"{rank_data['total_messages']:,}" if rank_data else "0"
+            global_msgs = f"{rank_data['global_messages']:,}" if rank_data else "0"
+            rep_pts = f"{rank_data['rep']:,}" if rank_data else "0"
+
+            lines = [
+                f"{e['header']} <b>{_sc('USER DNA DOSSIER')}</b>",
+                f"<blockquote>"
+                f"{e['user']} <b>{_sc('Name')}:</b> {_mention(uid, full_name)}\n"
+                f"{e['id']} <b>{_sc('ID')}:</b> <code>{uid}</code>\n"
+                f"{e['tag']} <b>{_sc('Username')}:</b> {f'@{html.escape(username)}' if username else '<i>None</i>'}\n"
+                f"{e['premium']} <b>{_sc('Account')}:</b> {'Bot 🤖' if is_bot else ('Telegram Premium ✨' if is_premium else 'Standard')}"
+                + (f"  •  <code>{html.escape(lang_code)}</code>" if lang_code else "") + "\n"
+                f"{e['age']} <b>{_sc('Est. Created')}:</b> <code>{_estimate_account_age(uid)}</code>"
+                + (f"  •  <b>{_sc('PFP')}:</b> {photo_count}" if photo_count else "")
+                + "</blockquote>",
+                f"<blockquote>"
+                f"{e['role']} <b>{_sc('Group Role')}:</b> {' · '.join(role_badges)}\n"
+                f"{e['stats']} <b>{_sc('Sentinel Rank')}:</b> <b>{rank_txt}</b>  •  <code>LVL {lvl}</code>\n"
+                f"{e['rep']} <b>{_sc('Activity')}:</b> <b>{chat_msgs}</b> msgs  •  <b>{global_msgs}</b> global  •  <b>{rep_pts}</b> rep\n"
+                f"{e['shield']} <b>{_sc('Standing')}:</b> Warns <code>{warns}/{warn_limit}</code>  •  "
+                f"{'🚫 <b>FED-BANNED</b>' if fban else '✅ Clean'}"
+                + "</blockquote>",
+            ]
+
+            if bio:
+                short_bio = html.escape(bio[:180] + ("…" if len(bio) > 180 else ""))
+                lines.append(f"<blockquote>{e['bio']} <b>{_sc('Bio')}:</b> <i>{short_bio}</i></blockquote>")
+
+            dossier = "\n".join(lines)
+            kb = InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(text=f"👤 {_sc('Open Profile')}", url=f"tg://user?id={uid}")]]
+            )
+
+            if photo_file_id and len(dossier) <= 1020:
+                try:
+                    await message.reply_photo(photo=photo_file_id, caption=dossier, parse_mode="HTML", reply_markup=kb)
+                    return
+                except Exception:
+                    pass
+
+            await message.reply(dossier, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
+
+        @r.message(Command("infoemoji"), grp)
+        async def cmd_infoemoji(message: Message, bot: Bot):
+            if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
+                return
+            raw_html = message.html_text or ""
+            body = re.sub(r"^/infoemoji(?:@\w+)?\s*", "", raw_html, count=1, flags=re.IGNORECASE).strip()
+            parts = body.split(maxsplit=1)
+
+            if not parts:
+                slots = ", ".join(f"<code>{k}</code>" for k in DEFAULT_INFO_EMOJIS)
+                await message.reply(
+                    "✨ <b>Customize /info Premium Emojis</b>\n"
+                    f"Slots: {slots}\n\n"
+                    "<b>Usage:</b>\n"
+                    "• <code>/infoemoji header &lt;your premium emoji&gt;</code>\n"
+                    "• <code>/infoemoji reset</code> — restore defaults",
+                    parse_mode="HTML",
+                )
+                return
+
+            slot = parts[0].lower()
+            if slot == "reset":
+                await self.db.reset_info_emojis(message.chat.id)
+                await message.reply("✅ Reset all <code>/info</code> emojis to defaults.", parse_mode="HTML")
+                return
+
+            if slot not in DEFAULT_INFO_EMOJIS or len(parts) < 2:
+                await message.reply(
+                    f"Unknown slot or missing emoji. Valid slots: {', '.join(DEFAULT_INFO_EMOJIS)}",
+                    parse_mode="HTML",
+                )
+                return
+
+            emoji_html = parts[1].strip()
+            await self.db.set_info_emoji(message.chat.id, slot, emoji_html)
+            await message.reply(f"✅ Updated <code>/info</code> <b>{slot}</b> icon to: {emoji_html}", parse_mode="HTML")
+
+        # ===== CUSTOM ACTION REPLY EDITOR (/change) =====
+        @r.message(Command("change"), grp)
+        async def cmd_change(message: Message, bot: Bot):
+            if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
+                return
+
+            raw_html = message.html_text or ""
+            rest_html = re.sub(r"^/change(?:@\w+)?\s*", "", raw_html, count=1, flags=re.IGNORECASE).strip()
+            plain_parts = (message.text or "").split(maxsplit=2)
+
+            if len(plain_parts) < 2:
+                cmds = ", ".join(f"<code>{c}</code>" for c in sorted(EDITABLE_CMDS))
+                await message.reply(
+                    "🎨 <b>Custom Command Reply Editor (/change)</b>\n\n"
+                    f"<b>Editable commands:</b> {cmds}\n\n"
+                    "<b>How to customize:</b>\n"
+                    "• <code>/change kick 👢 {user} got yeeted! {reason}</code>\n"
+                    "• Reply to a <b>sticker</b> (including Premium stickers) with <code>/change kick</code> or <code>/change kick Your text {reason}</code>\n"
+                    "• Reply to a formatted message (with Premium emojis) with <code>/change del</code>\n"
+                    "• <code>/change kick nosticker</code> — remove sticker only\n"
+                    "• <code>/change reset kick</code> — restore default\n"
+                    "• <code>/change list</code> — view all customized replies\n\n"
+                    "<b>Placeholders:</b> <code>{user}</code> <code>{name}</code> <code>{id}</code> <code>{admin}</code> "
+                    "<code>{reason}</code> <code>{duration}</code> <code>{warns}</code> <code>{limit}</code> <code>{chat}</code>\n"
+                    "<i>Tip: Even if you skip {reason}, any reason typed after /kick or /del is added right after your message!</i>",
+                    parse_mode="HTML",
+                )
+                return
+
+            sub = plain_parts[1].lower().lstrip("/")
+
+            if sub == "list":
+                rows = await self.db.list_custom_replies(message.chat.id)
+                if not rows:
+                    await message.reply("No custom replies set yet. Use <code>/change kick Your message</code>.", parse_mode="HTML")
+                    return
+                lines = []
+                for row in rows:
+                    tags = []
+                    if row["text_html"]:
+                        tags.append("text")
+                    if row["sticker_id"]:
+                        tags.append("sticker")
+                    lines.append(f"• <code>/{row['cmd_name']}</code> ({' + '.join(tags)})")
+                await message.reply("🎨 <b>Customized Command Replies:</b>\n" + "\n".join(lines), parse_mode="HTML")
+                return
+
+            if sub == "reset":
+                if len(plain_parts) < 3:
+                    await message.reply("Usage: <code>/change reset kick</code>", parse_mode="HTML")
+                    return
+                target_cmd = plain_parts[2].strip().lower().lstrip("/")
+                await self.db.delete_custom_reply(message.chat.id, target_cmd)
+                await message.reply(f"✅ Restored default reply for <code>/{target_cmd}</code>.", parse_mode="HTML")
+                return
+
+            if sub not in EDITABLE_CMDS:
+                await message.reply(
+                    f"❌ <code>/{html.escape(sub)}</code> is not editable.\n"
+                    f"Choose one of: {', '.join(sorted(EDITABLE_CMDS))}",
+                    parse_mode="HTML",
+                )
+                return
+
+            # Extract everything after `/change <cmd>` preserving HTML + <tg-emoji>
+            inline_html = re.sub(r"^/?" + re.escape(sub) + r"\s*", "", rest_html, count=1, flags=re.IGNORECASE).strip()
+
+            if inline_html.lower() == "reset":
+                await self.db.delete_custom_reply(message.chat.id, sub)
+                await message.reply(f"✅ Restored default reply for <code>/{sub}</code>.", parse_mode="HTML")
+                return
+
+            if inline_html.lower() == "nosticker":
+                await self.db.set_custom_reply(message.chat.id, sub, text_html=None, sticker_id="", updated_by=message.from_user.id)
+                await message.reply(f"✅ Removed sticker from <code>/{sub}</code>.", parse_mode="HTML")
+                return
+
+            sticker_id: Optional[str] = None
+            text_html: Optional[str] = inline_html if inline_html else None
+
+            if message.reply_to_message:
+                rep = message.reply_to_message
+                if rep.sticker:
+                    sticker_id = rep.sticker.file_id
+                if not text_html and (rep.html_text or rep.caption):
+                    text_html = (rep.html_text or "").strip()
+
+            if text_html is None and sticker_id is None:
+                await message.reply(
+                    f"Provide new text after <code>/change {sub}</code> or reply to a message/sticker.",
+                    parse_mode="HTML",
+                )
+                return
+
+            saved = await self.db.set_custom_reply(
+                message.chat.id, sub, text_html=text_html, sticker_id=sticker_id, updated_by=message.from_user.id
+            )
+            parts_saved = []
+            if saved.get("sticker_id"):
+                parts_saved.append("sticker")
+            if saved.get("text_html"):
+                parts_saved.append("custom text")
+            await message.reply(
+                f"✅ Saved {' + '.join(parts_saved)} for <code>/{sub}</code>!\n"
+                f"Test it now with <code>/{sub}</code> (and optionally add a reason).",
+                parse_mode="HTML",
+            )
 
         # ===== OWNER-ONLY APPROVAL & AI MODERATION TOGGLE =====
         @r.message(Command("grantadmin"), grp)
@@ -211,23 +698,23 @@ class SentinelRoseHandlers:
             if not message.from_user or not await self.is_owner(bot, message.chat.id, message.from_user.id):
                 await message.reply("Only the group owner can approve admins for Sentinel moderation commands.")
                 return
-            uid, name, _ = self._extract_target(message)
+            uid, name, _ = await self._extract_target(message)
             if not uid:
                 await message.reply("Reply to an admin's message (or pass their user ID): <code>/grantadmin</code>", parse_mode="HTML")
                 return
             await self.db.grant_rose_admin(message.chat.id, uid, name, message.from_user.id)
-            await message.reply(f"✅ <b>{name}</b> is now owner-approved to use ban, fban, mute, warn, blacklist, and filter commands.", parse_mode="HTML")
+            await message.reply(f"✅ <b>{html.escape(name)}</b> is now owner-approved to use ban, fban, mute, warn, blacklist, filter, purge, and /change commands.", parse_mode="HTML")
 
         @r.message(Command("revokeadmin"), grp)
         async def cmd_revokeadmin(message: Message, bot: Bot):
             if not message.from_user or not await self.is_owner(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, _ = self._extract_target(message)
+            uid, name, _ = await self._extract_target(message)
             if not uid:
                 await message.reply("Reply to an admin's message or pass their user ID: <code>/revokeadmin</code>", parse_mode="HTML")
                 return
             await self.db.revoke_rose_admin(message.chat.id, uid)
-            await message.reply(f"🚫 Revoked owner-approved admin tools from <b>{name}</b>.", parse_mode="HTML")
+            await message.reply(f"🚫 Revoked owner-approved admin tools from <b>{html.escape(name)}</b>.", parse_mode="HTML")
 
         @r.message(Command("approvedadmins"), grp)
         async def cmd_approvedadmins(message: Message, bot: Bot):
@@ -237,7 +724,7 @@ class SentinelRoseHandlers:
             if not rows:
                 await message.reply("No owner-approved admins yet. The owner can reply to an admin with <code>/grantadmin</code>.", parse_mode="HTML")
                 return
-            lines = "\n".join(f"• <b>{x['display_name']}</b> (<code>{x['user_id']}</code>)" for x in rows)
+            lines = "\n".join(f"• <b>{html.escape(x['display_name'])}</b> (<code>{x['user_id']}</code>)" for x in rows)
             await message.reply(f"🛡 <b>Owner-Approved Admins:</b>\n{lines}", parse_mode="HTML")
 
         @r.message(Command("aimod"), grp)
@@ -260,16 +747,16 @@ class SentinelRoseHandlers:
         async def cmd_ban(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, reason = self._extract_target(message)
+            uid, name, reason = await self._extract_target(message)
             if not uid:
-                await message.reply("Reply to a user or pass their ID: <code>/ban [reason]</code>", parse_mode="HTML")
+                await message.reply("Reply to a user or pass their ID/@username: <code>/ban [reason]</code>", parse_mode="HTML")
                 return
             if await self.is_tg_admin(bot, message.chat.id, uid):
                 await message.reply("Cannot ban a group admin.")
                 return
             try:
                 await bot.ban_chat_member(message.chat.id, uid)
-                await message.reply(f"🔨 Banned <b>{name}</b>" + (f"\nReason: {reason}" if reason else ""), parse_mode="HTML")
+                await self._send_action_reply(bot, message, "ban", target_id=uid, target_name=name, reason=reason)
             except Exception as e:
                 await message.reply(f"Failed to ban: {e}")
 
@@ -277,13 +764,13 @@ class SentinelRoseHandlers:
         async def cmd_unban(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, _ = self._extract_target(message)
+            uid, name, reason = await self._extract_target(message)
             if not uid:
                 await message.reply("Usage: reply or <code>/unban &lt;user_id&gt;</code>", parse_mode="HTML")
                 return
             try:
                 await bot.unban_chat_member(message.chat.id, uid, only_if_banned=True)
-                await message.reply(f"✅ Unbanned <b>{name}</b>.", parse_mode="HTML")
+                await self._send_action_reply(bot, message, "unban", target_id=uid, target_name=name, reason=reason)
             except Exception as e:
                 await message.reply(f"Failed to unban: {e}")
 
@@ -291,13 +778,17 @@ class SentinelRoseHandlers:
         async def cmd_kick(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, reason = self._extract_target(message)
-            if not uid or await self.is_tg_admin(bot, message.chat.id, uid):
+            uid, name, reason = await self._extract_target(message)
+            if not uid:
+                await message.reply("Reply to a user or pass their ID/@username: <code>/kick [reason]</code>", parse_mode="HTML")
+                return
+            if await self.is_tg_admin(bot, message.chat.id, uid):
+                await message.reply("Cannot kick a group admin.")
                 return
             try:
                 await bot.ban_chat_member(message.chat.id, uid)
                 await bot.unban_chat_member(message.chat.id, uid)
-                await message.reply(f"👢 Kicked <b>{name}</b>" + (f"\nReason: {reason}" if reason else ""), parse_mode="HTML")
+                await self._send_action_reply(bot, message, "kick", target_id=uid, target_name=name, reason=reason)
             except Exception as e:
                 await message.reply(f"Failed to kick: {e}")
 
@@ -305,7 +796,7 @@ class SentinelRoseHandlers:
         async def cmd_mute(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, rest = self._extract_target(message)
+            uid, name, rest = await self._extract_target(message)
             if not uid:
                 await message.reply("Reply to a user: <code>/mute [10m|2h|1d] [reason]</code>", parse_mode="HTML")
                 return
@@ -314,11 +805,13 @@ class SentinelRoseHandlers:
                 return
             dur = None
             reason = rest
+            dur_token = ""
             if rest:
                 first, *tail = rest.split(maxsplit=1)
                 parsed = _parse_duration(first)
                 if parsed:
                     dur = parsed
+                    dur_token = first
                     reason = tail[0].strip() if tail else ""
             until = (datetime.now(timezone.utc) + dur) if dur else None
             try:
@@ -327,8 +820,10 @@ class SentinelRoseHandlers:
                     permissions=ChatPermissions(can_send_messages=False),
                     until_date=until,
                 )
-                dur_txt = f" for {rest.split()[0]}" if dur else " permanently"
-                await message.reply(f"🔇 Muted <b>{name}</b>{dur_txt}." + (f"\nReason: {reason}" if reason else ""), parse_mode="HTML")
+                dur_txt = f"for {dur_token}" if dur else "permanently"
+                await self._send_action_reply(
+                    bot, message, "mute", target_id=uid, target_name=name, reason=reason, duration=dur_txt
+                )
             except Exception as e:
                 await message.reply(f"Failed to mute: {e}")
 
@@ -336,12 +831,12 @@ class SentinelRoseHandlers:
         async def cmd_unmute(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, _ = self._extract_target(message)
+            uid, name, reason = await self._extract_target(message)
             if not uid:
                 return
             try:
                 await bot.restrict_chat_member(message.chat.id, uid, permissions=UNMUTE_PERMS)
-                await message.reply(f"🔊 Unmuted <b>{name}</b>.", parse_mode="HTML")
+                await self._send_action_reply(bot, message, "unmute", target_id=uid, target_name=name, reason=reason)
             except Exception as e:
                 await message.reply(f"Failed to unmute: {e}")
 
@@ -349,7 +844,7 @@ class SentinelRoseHandlers:
         async def cmd_warn(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, reason = self._extract_target(message)
+            uid, name, reason = await self._extract_target(message)
             if not uid or await self.is_tg_admin(bot, message.chat.id, uid):
                 return
             st = await self.db.get_chat_settings(message.chat.id)
@@ -363,28 +858,36 @@ class SentinelRoseHandlers:
                         until_date=datetime.now(timezone.utc) + timedelta(hours=1),
                     )
                     await self.db.reset_manual_warns(message.chat.id, uid)
-                    await message.reply(f"🔇 <b>{name}</b> reached {cnt}/{limit} warns and was muted for 1 hour.", parse_mode="HTML")
+                    await self._send_action_reply(
+                        bot, message, "mute",
+                        target_id=uid, target_name=name,
+                        reason=reason or f"Reached {cnt}/{limit} warns",
+                        duration="for 1h", warns=cnt, limit=limit,
+                    )
                 except Exception as e:
                     await message.reply(f"Warned ({cnt}/{limit}), mute failed: {e}")
             else:
-                await message.reply(f"⚠️ Warned <b>{name}</b> ({cnt}/{limit})." + (f"\nReason: {reason}" if reason else ""), parse_mode="HTML")
+                await self._send_action_reply(
+                    bot, message, "warn",
+                    target_id=uid, target_name=name, reason=reason, warns=cnt, limit=limit,
+                )
 
         @r.message(Command("resetwarns"), grp)
         async def cmd_resetwarns(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, _ = self._extract_target(message)
+            uid, name, reason = await self._extract_target(message)
             if not uid:
                 return
             await self.db.reset_manual_warns(message.chat.id, uid)
-            await message.reply(f"✅ Reset warns for <b>{name}</b>.", parse_mode="HTML")
+            await self._send_action_reply(bot, message, "resetwarns", target_id=uid, target_name=name, reason=reason)
 
         # ===== FEDERATION BANS (/fban, /unfban, /fbanlist) =====
         @r.message(Command("fban"), grp)
         async def cmd_fban(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, reason = self._extract_target(message)
+            uid, name, reason = await self._extract_target(message)
             if not uid:
                 await message.reply("Reply to a user or pass their ID: <code>/fban [reason]</code>", parse_mode="HTML")
                 return
@@ -396,16 +899,13 @@ class SentinelRoseHandlers:
                 await bot.ban_chat_member(message.chat.id, uid)
             except Exception:
                 pass
-            await message.reply(
-                f"🌐 <b>Federated Ban Applied</b>\nUser: <b>{name}</b> (<code>{uid}</code>)\nReason: {reason or 'Federated ban'}",
-                parse_mode="HTML",
-            )
+            await self._send_action_reply(bot, message, "fban", target_id=uid, target_name=name, reason=reason or "Federated ban")
 
         @r.message(Command("unfban"), grp)
         async def cmd_unfban(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            uid, name, _ = self._extract_target(message)
+            uid, name, reason = await self._extract_target(message)
             if not uid:
                 await message.reply("Usage: reply or <code>/unfban &lt;user_id&gt;</code>", parse_mode="HTML")
                 return
@@ -414,7 +914,7 @@ class SentinelRoseHandlers:
                 await bot.unban_chat_member(message.chat.id, uid, only_if_banned=True)
             except Exception:
                 pass
-            await message.reply(f"✅ Removed <b>{name}</b> (<code>{uid}</code>) from federation ban list.", parse_mode="HTML")
+            await self._send_action_reply(bot, message, "unfban", target_id=uid, target_name=name, reason=reason)
 
         @r.message(Command("fbanlist"), grp)
         async def cmd_fbanlist(message: Message, bot: Bot):
@@ -424,7 +924,7 @@ class SentinelRoseHandlers:
             if not rows:
                 await message.reply("No federated bans recorded.")
                 return
-            lines = "\n".join(f"• <b>{x['display_name']}</b> (<code>{x['user_id']}</code>) — {x['reason']}" for x in rows)
+            lines = "\n".join(f"• <b>{html.escape(x['display_name'])}</b> (<code>{x['user_id']}</code>) — {html.escape(x['reason'])}" for x in rows)
             await message.reply(f"🌐 <b>Federated Ban List:</b>\n{lines}", parse_mode="HTML")
 
         # ===== WORD BLACKLIST (/addblock, /rmblock, /blacklist, /blacklistmode) =====
@@ -438,7 +938,7 @@ class SentinelRoseHandlers:
                 return
             word = parts[1].strip().lower()
             await self.db.add_blacklist_word(message.chat.id, word, message.from_user.id)
-            await message.reply(f"🚫 Added <code>{word}</code> to this group's word blacklist.", parse_mode="HTML")
+            await message.reply(f"🚫 Added <code>{html.escape(word)}</code> to this group's word blacklist.", parse_mode="HTML")
 
         @r.message(Command("rmblock"), grp)
         async def cmd_rmblock(message: Message, bot: Bot):
@@ -449,7 +949,10 @@ class SentinelRoseHandlers:
                 return
             word = parts[1].strip().lower()
             removed = await self.db.remove_blacklist_word(message.chat.id, word)
-            await message.reply(f"✅ Removed <code>{word}</code> from blacklist." if removed else f"<code>{word}</code> was not in the blacklist.", parse_mode="HTML")
+            await message.reply(
+                f"✅ Removed <code>{html.escape(word)}</code> from blacklist." if removed else f"<code>{html.escape(word)}</code> was not in the blacklist.",
+                parse_mode="HTML",
+            )
 
         @r.message(Command("blacklist"), grp)
         async def cmd_blacklist(message: Message, bot: Bot):
@@ -460,7 +963,7 @@ class SentinelRoseHandlers:
             if not words:
                 await message.reply(f"No blacklisted words yet. Current mode: <b>{st['blacklist_mode']}</b>", parse_mode="HTML")
                 return
-            listed = ", ".join(f"<code>{w}</code>" for w in words)
+            listed = ", ".join(f"<code>{html.escape(w)}</code>" for w in words)
             await message.reply(f"🚫 <b>Blacklisted Words</b> (mode: <b>{st['blacklist_mode']}</b>):\n{listed}", parse_mode="HTML")
 
         @r.message(Command("blacklistmode"), grp)
@@ -480,33 +983,34 @@ class SentinelRoseHandlers:
         async def cmd_filter(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
-            raw = (message.text or "").split(maxsplit=1)
-            arg = raw[1].strip() if len(raw) > 1 else ""
-            if not arg:
+            raw_html = message.html_text or ""
+            arg_html = re.sub(r"^/filter(?:@\w+)?\s*", "", raw_html, count=1, flags=re.IGNORECASE).strip()
+            plain_arg = ((message.text or "").split(maxsplit=1)[1].strip()) if len((message.text or "").split(maxsplit=1)) > 1 else ""
+
+            if not plain_arg:
                 await message.reply(
-                    "Usage:\n• <code>/filter rules Be respectful!</code>\n• Or reply to a message with <code>/filter rules</code>",
+                    "Usage:\n• <code>/filter rules Be respectful!</code>\n• Or reply to a message (with Premium emojis) with <code>/filter rules</code>",
                     parse_mode="HTML",
                 )
                 return
 
-            if message.reply_to_message and (message.reply_to_message.text or message.reply_to_message.caption):
-                trigger = arg.strip('"').strip("'").lower()
-                reply_text = (message.reply_to_message.text or message.reply_to_message.caption).strip()
+            if message.reply_to_message and (message.reply_to_message.html_text or message.reply_to_message.caption):
+                trigger = plain_arg.strip('"').strip("'").lower()
+                reply_text = (message.reply_to_message.html_text or "").strip()
             else:
                 try:
-                    tokens = shlex.split(arg)
+                    tokens = shlex.split(plain_arg)
                 except ValueError:
-                    tokens = arg.split()
+                    tokens = plain_arg.split()
                 if len(tokens) < 2:
                     await message.reply("Provide both a trigger word and a reply message, e.g. <code>/filter rules Welcome!</code>", parse_mode="HTML")
                     return
                 trigger = tokens[0].lower()
-                # Preserve exact spacing/newlines in reply text
-                idx = arg.lower().find(trigger)
-                reply_text = arg[idx + len(trigger):].lstrip(' "\'').strip()
+                idx = arg_html.lower().find(trigger)
+                reply_text = arg_html[idx + len(trigger):].lstrip(' "\'').strip()
 
             await self.db.add_filter(message.chat.id, trigger, reply_text, message.from_user.id)
-            await message.reply(f"✅ Saved filter for <code>{trigger}</code>.", parse_mode="HTML")
+            await message.reply(f"✅ Saved filter for <code>{html.escape(trigger)}</code>.", parse_mode="HTML")
 
         @r.message(Command("stop"), grp)
         async def cmd_stop_filter(message: Message, bot: Bot):
@@ -517,7 +1021,10 @@ class SentinelRoseHandlers:
                 return
             trig = parts[1].strip().strip('"').strip("'").lower()
             ok = await self.db.remove_filter(message.chat.id, trig)
-            await message.reply(f"✅ Removed filter <code>{trig}</code>." if ok else f"No filter found for <code>{trig}</code>.", parse_mode="HTML")
+            await message.reply(
+                f"✅ Removed filter <code>{html.escape(trig)}</code>." if ok else f"No filter found for <code>{html.escape(trig)}</code>.",
+                parse_mode="HTML",
+            )
 
         @r.message(Command("filters"), grp)
         async def cmd_filters(message: Message):
@@ -525,7 +1032,7 @@ class SentinelRoseHandlers:
             if not rows:
                 await message.reply("No custom filters set in this group yet.")
                 return
-            lines = "\n".join(f"• <code>{x['trigger_word']}</code>" for x in rows)
+            lines = "\n".join(f"• <code>{html.escape(x['trigger_word'])}</code>" for x in rows)
             await message.reply(f"💬 <b>Active Group Filters:</b>\n{lines}", parse_mode="HTML")
 
         # ===== PURGE & DELETE (/del, /purge, /spurge) =====
@@ -534,24 +1041,49 @@ class SentinelRoseHandlers:
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
                 return
             if not message.reply_to_message:
-                await message.reply("Reply to a message with <code>/del</code> to delete it.", parse_mode="HTML")
+                await message.reply("Reply to a message with <code>/del [reason]</code> to delete it.", parse_mode="HTML")
                 return
+
+            parts = (message.text or "").split(maxsplit=1)
+            reason = parts[1].strip() if len(parts) > 1 else ""
+            target_u = message.reply_to_message.from_user
+            target_id = target_u.id if target_u else None
+            target_name = target_u.full_name if target_u else "Member"
+
             for mid in (message.reply_to_message.message_id, message.message_id):
                 try:
                     await bot.delete_message(message.chat.id, mid)
                 except Exception:
                     pass
 
+            # Post reply if a custom /del message is set OR if a reason was supplied
+            custom = await self.db.get_custom_reply(message.chat.id, "del")
+            if custom or reason:
+                await self._send_action_reply(
+                    bot, message, "del",
+                    target_id=target_id, target_name=target_name, reason=reason,
+                    reply_to_msg=False,
+                )
+
         @r.message(Command("purge", "spurge"), grp)
         async def cmd_purge(message: Message, bot: Bot):
-            import asyncio
+            is_anon_admin = bool(message.sender_chat and message.sender_chat.id == message.chat.id)
+            if not is_anon_admin:
+                if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
+                    return
 
-            if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
-                return
+            try:
+                me = await bot.get_chat_member(message.chat.id, bot.id)
+                if me.status != ChatMemberStatus.ADMINISTRATOR or getattr(me, "can_delete_messages", None) is False:
+                    await message.reply("⚠️ I need the <b>Delete messages</b> admin permission to purge messages.", parse_mode="HTML")
+                    return
+            except Exception:
+                pass
 
             parts = (message.text or "").split()
             silent = parts[0].lower().startswith("/spurge")
             count = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+            reason = " ".join(parts[2:]) if (count is not None and len(parts) > 2) else (" ".join(parts[1:]) if (count is None and len(parts) > 1) else "")
 
             end_id = message.message_id
             if message.reply_to_message:
@@ -569,7 +1101,6 @@ class SentinelRoseHandlers:
                 )
                 return
 
-            # Deduplicate and cap at 500 messages per run
             ids = sorted(set(ids))[-500:]
             chat_id = message.chat.id
 
@@ -585,16 +1116,6 @@ class SentinelRoseHandlers:
                             pass
 
             if not silent:
-                try:
-                    notice = await bot.send_message(chat_id, "🧹 Purge complete.")
-
-                    async def _cleanup(msg: Message):
-                        await asyncio.sleep(3)
-                        try:
-                            await msg.delete()
-                        except Exception:
-                            pass
-
-                    asyncio.create_task(_cleanup(notice))
-                except Exception:
-                    pass
+                await self._send_action_reply(
+                    bot, message, "purge", reason=reason, reply_to_msg=False, auto_delete_sec=4
+                )
