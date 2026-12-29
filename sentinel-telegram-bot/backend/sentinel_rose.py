@@ -608,6 +608,7 @@ class SentinelRoseHandlers:
                 InlineKeyboardButton(text=f"🚫 Word Blacklist ({len(bl_words)})", callback_data="sbl:home"),
                 InlineKeyboardButton(text="⚙️ Reports & Mod", callback_data="smod:home"),
             ],
+            [InlineKeyboardButton(text="🚦 Command Switches", callback_data="sdis:tab:member")],
             [InlineKeyboardButton(text="✖️ Close Studio", callback_data="schange:close")],
         ])
 
