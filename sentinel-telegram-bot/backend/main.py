@@ -25,7 +25,7 @@ from backend.services.plugin_engine import PluginEngine
 from sentinel_db import SentinelDB
 from sentinel_gemini import SentinelAI, detect_language_offline
 from sentinel_handlers import SentinelFeatureHandlers
-from sentinel_miniapp_api import create_fastapi_router
+from sentinel_miniapp_api import create_miniapp_router
 from sentinel_rose import SentinelRoseHandlers
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
