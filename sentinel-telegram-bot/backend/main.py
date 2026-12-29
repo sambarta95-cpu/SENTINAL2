@@ -1,4 +1,3 @@
-from sentinel_miniapp_api import create_miniapp_router
 import os
 import sys
 
@@ -24,10 +23,12 @@ from backend.db.database import init_db
 from backend.services.plugin_engine import PluginEngine
 
 from sentinel_db import SentinelDB
+from sentinel_disable import SentinelDisableManager
 from sentinel_gemini import SentinelAI, detect_language_offline
 from sentinel_handlers import SentinelFeatureHandlers
 from sentinel_miniapp_api import create_miniapp_router
 from sentinel_rose import SentinelRoseHandlers
+from sentinel_tags import sync_auto_tag
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 logger = logging.getLogger("sentinel")
@@ -40,15 +41,18 @@ sentinel_db = SentinelDB(_raw_db_url)
 sentinel_ai = SentinelAI(getattr(settings, "GEMINI_API_KEY", None) or os.getenv("GEMINI_API_KEY"))
 sentinel_features = SentinelFeatureHandlers(sentinel_db, sentinel_ai)
 sentinel_rose = SentinelRoseHandlers(sentinel_db)
+disable_mgr = SentinelDisableManager(sentinel_db)
+
+bot = Bot(token=settings.BOT_TOKEN) if settings.BOT_TOKEN else None
 
 
 async def sentinel_message_middleware(handler, event: Message, data: dict):
     """
-    1. Logs member stats (skips bots & /ignore).
+    1. Logs member stats (skips bots & /ignore) and syncs Framed / Sleek auto-tags.
     2. Runs Rose federation-ban enforcement, word blacklist, and custom /filter auto-replies.
     3. Keeps abusive-language AI moderation OFF by default until toggled on via /aimod on.
     """
-    bot: Bot = data["bot"]
+    active_bot: Bot = data["bot"]
 
     if event.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not event.sender_chat and event.from_user and not event.from_user.is_bot:
@@ -56,11 +60,11 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
             user = event.from_user
 
             # Run Rose checks (fban, word blacklist, custom /filter replies)
-            moderated = await sentinel_rose.check_incoming_message(event, bot)
+            moderated = await sentinel_rose.check_incoming_message(event, active_bot)
             if moderated:
                 return None
 
-            # Record live message stats
+            # Record live message stats + background Framed / Sleek auto-tag sync
             if not await sentinel_db.is_ignored(chat_id, user.id):
                 text = (event.text or event.caption or "").strip()
                 msg_type = sentinel_features._classify_msg_type(event)
@@ -75,6 +79,7 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
                         msg_type=msg_type,
                         language=lang,
                     )
+                    asyncio.create_task(sync_auto_tag(active_bot, sentinel_db, chat_id, user.id))
                 except Exception as exc:
                     logger.warning("Sentinel stat log skipped: %s", exc)
 
@@ -96,21 +101,24 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
 async def lifespan(app: FastAPI):
     await init_db()
     await sentinel_db.connect()
-    logger.info("Database initialized (Sentinel stats, cards & Rose admin suite ready).")
+    logger.info("Database initialized (Sentinel stats, cards, tags & Rose admin suite ready).")
 
     bot_task = None
-    bot = None
     plugin_engine = None
 
-    if settings.BOT_TOKEN:
-        bot = Bot(token=settings.BOT_TOKEN)
+    if bot:
         dp = create_dispatcher()
 
-        # Register Sentinel + Rose routers ahead of legacy handlers
+        # Register /disable, Sentinel, and Rose routers ahead of legacy handlers
         dp.include_router(sentinel_rose.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
         dp.include_router(sentinel_features.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
+        dp.include_router(disable_mgr.router)
+        dp.sub_routers.insert(0, dp.sub_routers.pop())
+
+        # Outer middlewares: /disable enforcement + live message/moderation pipeline
+        dp.message.outer_middleware.register(disable_mgr.middleware())
         dp.message.outer_middleware.register(sentinel_message_middleware)
 
         plugin_engine = PluginEngine(bot)
@@ -148,7 +156,8 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
-app.include_router(create_miniapp_router(db=sentinel_db, bot=bot, disable_mgr=disable_mgr))
+if bot:
+    app.include_router(create_miniapp_router(db=sentinel_db, bot=bot, disable_mgr=disable_mgr))
 
 ROOT_DIR = os.path.dirname(os.path.dirname(__file__))
 DIST_DIR = os.path.join(ROOT_DIR, "miniapp", "dist")
@@ -163,7 +172,7 @@ async def serve_sentinel_panel():
     ):
         if os.path.isfile(p):
             return FileResponse(p)
-    return HTMLResponse("<h3>Use the Import tab inside your Telegram Mini App Overview screen.</h3>")
+    return HTMLResponse("<h3>Use the Import tab inside your Telegram Mini App Studio screen.</h3>")
 
 
 if os.path.isdir(DIST_DIR):
@@ -171,6 +180,14 @@ if os.path.isdir(DIST_DIR):
     if os.path.isdir(assets_dir):
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
-    @app.get("/{full_path:path}")
-    async def serve_miniapp(full_path: str):
-        return FileResponse(os.path.join(DIST_DIR, "index.html"))
+
+@app.get("/{full_path:path}")
+async def serve_miniapp(full_path: str):
+    for p in (
+        os.path.join(ROOT_DIR, "miniapp", "index.html"),
+        os.path.join(ROOT_DIR, "frontend", "index.html"),
+        os.path.join(DIST_DIR, "index.html"),
+    ):
+        if os.path.isfile(p):
+            return FileResponse(p)
+    return HTMLResponse("<h3>Sentinel Mini App index.html not found.</h3>", status_code=404)
