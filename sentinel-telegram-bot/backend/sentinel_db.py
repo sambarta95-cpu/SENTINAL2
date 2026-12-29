@@ -4,6 +4,7 @@ from typing import Any, Optional
 import asyncpg
 
 IST = timezone(timedelta(hours=5, minutes=30))
+_UNSET = object()
 
 
 def calc_level(total_messages: int) -> dict[str, int]:
@@ -23,6 +24,25 @@ def calc_level(total_messages: int) -> dict[str, int]:
         "to_next": max(0, req - remaining),
         "percent": pct,
     }
+
+
+DEFAULT_CHAT_SETTINGS: dict[str, Any] = {
+    "ai_mod_enabled": False,
+    "blacklist_mode": "delete",
+    "warn_limit": 3,
+    "welcome_enabled": False,
+    "welcome_text": "",
+    "welcome_media_type": "",
+    "welcome_media_id": "",
+    "clean_welcome": True,
+    "last_welcome_msg_id": None,
+    "goodbye_enabled": False,
+    "goodbye_text": "",
+    "goodbye_media_type": "",
+    "goodbye_media_id": "",
+    "clean_service": False,
+    "reports_enabled": True,
+}
 
 
 class SentinelDB:
@@ -121,12 +141,47 @@ class SentinelDB:
                 ALTER TABLE sentinel_card_prefs
                     ALTER COLUMN avatar_shape SET DEFAULT 'circle';
 
+                -- Per-chat moderation, greeting, service cleanup & report settings
                 CREATE TABLE IF NOT EXISTS sentinel_chat_settings (
                     chat_id BIGINT PRIMARY KEY,
                     ai_mod_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                     blacklist_mode TEXT NOT NULL DEFAULT 'delete',
                     warn_limit INTEGER NOT NULL DEFAULT 3,
+                    welcome_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                    welcome_text TEXT NOT NULL DEFAULT '',
+                    welcome_media_type TEXT NOT NULL DEFAULT '',
+                    welcome_media_id TEXT NOT NULL DEFAULT '',
+                    clean_welcome BOOLEAN NOT NULL DEFAULT TRUE,
+                    last_welcome_msg_id BIGINT DEFAULT NULL,
+                    goodbye_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                    goodbye_text TEXT NOT NULL DEFAULT '',
+                    goodbye_media_type TEXT NOT NULL DEFAULT '',
+                    goodbye_media_id TEXT NOT NULL DEFAULT '',
+                    clean_service BOOLEAN NOT NULL DEFAULT FALSE,
+                    reports_enabled BOOLEAN NOT NULL DEFAULT TRUE,
                     updated_at TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS welcome_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS welcome_text TEXT NOT NULL DEFAULT '';
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS welcome_media_type TEXT NOT NULL DEFAULT '';
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS welcome_media_id TEXT NOT NULL DEFAULT '';
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS clean_welcome BOOLEAN NOT NULL DEFAULT TRUE;
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS last_welcome_msg_id BIGINT DEFAULT NULL;
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS goodbye_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS goodbye_text TEXT NOT NULL DEFAULT '';
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS goodbye_media_type TEXT NOT NULL DEFAULT '';
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS goodbye_media_id TEXT NOT NULL DEFAULT '';
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS clean_service BOOLEAN NOT NULL DEFAULT FALSE;
+                ALTER TABLE sentinel_chat_settings ADD COLUMN IF NOT EXISTS reports_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+
+                -- Content locks per chat (/lock & /unlock)
+                CREATE TABLE IF NOT EXISTS sentinel_locks (
+                    chat_id BIGINT NOT NULL,
+                    lock_type TEXT NOT NULL,
+                    updated_by BIGINT,
+                    updated_at TIMESTAMPTZ DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, lock_type)
                 );
 
                 CREATE TABLE IF NOT EXISTS sentinel_rose_admins (
@@ -154,7 +209,6 @@ class SentinelDB:
                     PRIMARY KEY (chat_id, word)
                 );
 
-                -- Unified word triggers: supports text replies, stickers, and message emoji reactions
                 CREATE TABLE IF NOT EXISTS sentinel_filters (
                     chat_id BIGINT NOT NULL,
                     trigger_word TEXT NOT NULL,
@@ -199,6 +253,30 @@ class SentinelDB:
                     PRIMARY KEY (chat_id, slot)
                 );
             """)
+
+    # ---------- GROUP LOCKS (/lock & /unlock) ----------
+    async def get_locks(self, chat_id: int) -> set[str]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch("SELECT lock_type FROM sentinel_locks WHERE chat_id=$1", chat_id)
+            return {r["lock_type"] for r in rows}
+
+    async def set_lock(self, chat_id: int, lock_type: str, locked: bool, updated_by: int = 0) -> set[str]:
+        lt = lock_type.lower().strip()
+        async with self.pool.acquire() as conn:
+            if locked:
+                await conn.execute("""
+                    INSERT INTO sentinel_locks (chat_id, lock_type, updated_by, updated_at)
+                    VALUES ($1, $2, $3, NOW())
+                    ON CONFLICT (chat_id, lock_type) DO UPDATE SET updated_by=$3, updated_at=NOW()
+                """, chat_id, lt, updated_by)
+            else:
+                await conn.execute("DELETE FROM sentinel_locks WHERE chat_id=$1 AND lock_type=$2", chat_id, lt)
+            rows = await conn.fetch("SELECT lock_type FROM sentinel_locks WHERE chat_id=$1", chat_id)
+            return {r["lock_type"] for r in rows}
+
+    async def clear_locks(self, chat_id: int) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute("DELETE FROM sentinel_locks WHERE chat_id=$1", chat_id)
 
     # ---------- CUSTOM COMMAND REPLIES (/change) ----------
     async def get_custom_reply(self, chat_id: int, cmd_name: str) -> Optional[dict[str, str]]:
@@ -323,32 +401,36 @@ class SentinelDB:
     async def get_chat_settings(self, chat_id: int) -> dict[str, Any]:
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT ai_mod_enabled, blacklist_mode, warn_limit FROM sentinel_chat_settings WHERE chat_id=$1",
+                """
+                SELECT ai_mod_enabled, blacklist_mode, warn_limit,
+                       welcome_enabled, welcome_text, welcome_media_type, welcome_media_id,
+                       clean_welcome, last_welcome_msg_id,
+                       goodbye_enabled, goodbye_text, goodbye_media_type, goodbye_media_id,
+                       clean_service, reports_enabled
+                FROM sentinel_chat_settings WHERE chat_id=$1
+                """,
                 chat_id,
             )
             if not row:
-                return {"ai_mod_enabled": False, "blacklist_mode": "delete", "warn_limit": 3}
-            return dict(row)
+                return dict(DEFAULT_CHAT_SETTINGS)
+            merged = dict(DEFAULT_CHAT_SETTINGS)
+            merged.update(dict(row))
+            return merged
 
-    async def update_chat_settings(
-        self,
-        chat_id: int,
-        ai_mod_enabled: Optional[bool] = None,
-        blacklist_mode: Optional[str] = None,
-        warn_limit: Optional[int] = None,
-    ) -> dict[str, Any]:
+    async def update_chat_settings(self, chat_id: int, **kwargs: Any) -> dict[str, Any]:
+        allowed = set(DEFAULT_CHAT_SETTINGS.keys())
+        updates = {k: v for k, v in kwargs.items() if k in allowed and v is not _UNSET and (v is not None or k == "last_welcome_msg_id")}
         async with self.pool.acquire() as conn:
-            row = await conn.fetchrow("""
-                INSERT INTO sentinel_chat_settings (chat_id, ai_mod_enabled, blacklist_mode, warn_limit, updated_at)
-                VALUES ($1, COALESCE($2, FALSE), COALESCE($3, 'delete'), COALESCE($4, 3), NOW())
-                ON CONFLICT (chat_id) DO UPDATE SET
-                    ai_mod_enabled = COALESCE($2, sentinel_chat_settings.ai_mod_enabled),
-                    blacklist_mode = COALESCE($3, sentinel_chat_settings.blacklist_mode),
-                    warn_limit = COALESCE($4, sentinel_chat_settings.warn_limit),
-                    updated_at = NOW()
-                RETURNING ai_mod_enabled, blacklist_mode, warn_limit
-            """, chat_id, ai_mod_enabled, blacklist_mode, warn_limit)
-            return dict(row)
+            await conn.execute(
+                "INSERT INTO sentinel_chat_settings (chat_id) VALUES ($1) ON CONFLICT (chat_id) DO NOTHING",
+                chat_id,
+            )
+            if updates:
+                sets = [f"{col} = ${idx}" for idx, col in enumerate(updates.keys(), start=2)]
+                sets.append("updated_at = NOW()")
+                sql = f"UPDATE sentinel_chat_settings SET {', '.join(sets)} WHERE chat_id = $1"
+                await conn.execute(sql, chat_id, *updates.values())
+        return await self.get_chat_settings(chat_id)
 
     # ---------- OWNER-APPROVED ROSE ADMINS ----------
     async def grant_rose_admin(self, chat_id: int, user_id: int, display_name: str, granted_by: int) -> None:
@@ -772,7 +854,7 @@ class SentinelDB:
             data.update(calc_level(data["total_messages"]))
             return data
 
-    # ---------- MINI APP: EXPANDABLE "MESSAGES COUNTED TODAY" ANALYTICS ----------
+    # ---------- MINI APP ANALYTICS ----------
     async def get_today_analytics(self, chat_id: int) -> dict[str, Any]:
         since_utc = self._period_start_utc("daily")
         async with self.pool.acquire() as conn:
