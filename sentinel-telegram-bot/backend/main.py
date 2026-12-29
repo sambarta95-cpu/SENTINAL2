@@ -1,3 +1,4 @@
+from sentinel_miniapp_api import create_miniapp_router
 import os
 import sys
 
@@ -147,7 +148,7 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
-app.include_router(create_fastapi_router(sentinel_db))
+app.include_router(create_miniapp_router(db=sentinel_db, bot=bot, disable_mgr=disable_mgr))
 
 ROOT_DIR = os.path.dirname(os.path.dirname(__file__))
 DIST_DIR = os.path.join(ROOT_DIR, "miniapp", "dist")
