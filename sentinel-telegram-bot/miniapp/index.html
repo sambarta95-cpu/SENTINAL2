@@ -543,6 +543,20 @@
         <button class="btn primary" style="width:76px" onclick="runMemberAction('settag')">Pin</button>
         <button class="btn" style="width:72px" onclick="runMemberAction('untag')">Auto</button>
       </div>
+
+      <!-- PASTE HERE -->
+      <div id="ownerRightsBox" class="hidden" style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.1);">
+        <h3 class="section-title">👑 Owner: Admin &amp; Custom Rights</h3>
+        <div class="switch-row" style="padding-top:0;">
+          <span style="font-size:13px;font-weight:600;">Sentinel Bot Admin</span>
+          <button id="drSentinelAdminBtn" class="btn" style="min-width:78px;padding:6px 10px;" onclick="toggleSentinelAdmin()">OFF</button>
+        </div>
+        <div class="chip-grid" id="drRightsGrid" style="margin-top:10px;"></div>
+        <div class="row" style="margin-top:10px;">
+          <button class="btn primary" style="flex:1;" onclick="saveMemberRights()">Save Custom Rights</button>
+          <button class="btn danger" style="width:92px;" onclick="demoteMember()">Demote</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -764,6 +778,9 @@
         ["clean_service", "Clean Service Notices"],
         ["reports_enabled", "Reports (@admin / /report)"],
       ];
+      if (STATE.role === "owner") {
+        sw.unshift(["ai_mod_enabled", "🤖 AI Responses in Chat"]);
+      }
       document.getElementById("greetSwitches").innerHTML = sw.map(([k, lbl]) => `
         <div class="switch-row">
           <span style="font-size:13px;font-weight:600;">${lbl}</span>
@@ -963,6 +980,175 @@
       document.getElementById("drTagInp").value = u.manual_tag || "";
       document.getElementById("drawerBackdrop").classList.add("open");
     }
+    let DR_RIGHTS = null;
+    const RIGHT_LABELS = [
+      ["can_delete_messages", "🗑 Delete Msgs"],
+      ["can_restrict_members", "🔨 Ban / Mute"],
+      ["can_pin_messages", "📌 Pin Msgs"],
+      ["can_invite_users", "➕ Invite Users"],
+      ["can_manage_video_chats", "🎙 Video Chats"],
+      ["can_manage_tags", "🏷 Manage Tags"],
+    ];
+
+    async function openDrawerById(uid) {
+      const u = MEMBER_REGISTRY.get(Number(uid));
+      if (!u) return;
+      DRAWER_USER = u;
+      document.getElementById("drName").textContent = u.name || "Member";
+      document.getElementById("drMeta").textContent = `${u.username ? '@'+u.username+' · ' : ''}ID ${u.user_id}`;
+      document.getElementById("drTagInp").value = u.manual_tag || "";
+      document.getElementById("drawerBackdrop").classList.add("open");
+
+      const box = document.getElementById("ownerRightsBox");
+      if (STATE && STATE.role === "owner") {
+        box.classList.remove("hidden");
+        document.getElementById("drRightsGrid").innerHTML = `<div class="sub">Loading rights...</div>`;
+        try {
+          DR_RIGHTS = await api(`/admin/member-rights?chat_id=${ACTIVE_CHAT}&user_id=${u.user_id}`);
+          renderDrawerRights();
+        } catch (e) {
+          document.getElementById("drRightsGrid").innerHTML = `<div class="sub">${esc(e.message)}</div>`;
+        }
+      } else {
+        box.classList.add("hidden");
+      }
+    }
+
+    function renderDrawerRights() {
+      if (!DR_RIGHTS) return;
+      const saBtn = document.getElementById("drSentinelAdminBtn");
+      saBtn.textContent = DR_RIGHTS.sentinel_admin ? "APPROVED" : "OFF";
+      saBtn.className = "btn " + (DR_RIGHTS.sentinel_admin ? "on" : "");
+      document.getElementById("drRightsGrid").innerHTML = RIGHT_LABELS.map(([k, lbl]) => {
+        const on = !!(DR_RIGHTS.rights && DR_RIGHTS.rights[k]);
+        return `<button class="btn ${on ? 'on' : ''}" onclick="flipRight('${k}')">${on ? '✓ ' : ''}${lbl}</button>`;
+      }).join("");
+    }
+
+    function flipRight(k) {
+      if (!DR_RIGHTS || !DR_RIGHTS.rights) return;
+      DR_RIGHTS.rights[k] = !DR_RIGHTS.rights[k];
+      renderDrawerRights();
+    }
+
+    async function toggleSentinelAdmin() {
+      if (!DRAWER_USER || !DR_RIGHTS) return;
+      const next = !DR_RIGHTS.sentinel_admin;
+      try {
+        await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, sentinel_admin: next
+        });
+        DR_RIGHTS.sentinel_admin = next;
+        renderDrawerRights();
+        toast(next ? "Approved as Sentinel Admin!" : "Removed Sentinel Admin.");
+      } catch (e) { toast(e.message); }
+    }
+
+    async function saveMemberRights() {
+      if (!DRAWER_USER || !DR_RIGHTS) return;
+      try {
+        const r = await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, rights: DR_RIGHTS.rights
+        });
+        toast(r.message || "Rights updated!");
+      } catch (e) { toast(e.message); }
+    }
+
+    async function demoteMember() {
+      if (!DRAWER_USER) return;
+      try {
+        const r = await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, sentinel_admin: false, demote: true
+        });
+        toast(r.message || "Demoted!");
+        closeDrawer();
+      } catch (e) { toast(e.message); }
+    }
+    let DR_RIGHTS = null;
+    const RIGHT_LABELS = [
+      ["can_delete_messages", "🗑 Delete Msgs"],
+      ["can_restrict_members", "🔨 Ban / Mute"],
+      ["can_pin_messages", "📌 Pin Msgs"],
+      ["can_invite_users", "➕ Invite Users"],
+      ["can_manage_video_chats", "🎙 Video Chats"],
+      ["can_manage_tags", "🏷 Manage Tags"],
+    ];
+
+    async function openDrawerById(uid) {
+      const u = MEMBER_REGISTRY.get(Number(uid));
+      if (!u) return;
+      DRAWER_USER = u;
+      document.getElementById("drName").textContent = u.name || "Member";
+      document.getElementById("drMeta").textContent = `${u.username ? '@'+u.username+' · ' : ''}ID ${u.user_id}`;
+      document.getElementById("drTagInp").value = u.manual_tag || "";
+      document.getElementById("drawerBackdrop").classList.add("open");
+
+      const box = document.getElementById("ownerRightsBox");
+      if (STATE && STATE.role === "owner") {
+        box.classList.remove("hidden");
+        document.getElementById("drRightsGrid").innerHTML = `<div class="sub">Loading rights...</div>`;
+        try {
+          DR_RIGHTS = await api(`/admin/member-rights?chat_id=${ACTIVE_CHAT}&user_id=${u.user_id}`);
+          renderDrawerRights();
+        } catch (e) {
+          document.getElementById("drRightsGrid").innerHTML = `<div class="sub">${esc(e.message)}</div>`;
+        }
+      } else {
+        box.classList.add("hidden");
+      }
+    }
+
+    function renderDrawerRights() {
+      if (!DR_RIGHTS) return;
+      const saBtn = document.getElementById("drSentinelAdminBtn");
+      saBtn.textContent = DR_RIGHTS.sentinel_admin ? "APPROVED" : "OFF";
+      saBtn.className = "btn " + (DR_RIGHTS.sentinel_admin ? "on" : "");
+      document.getElementById("drRightsGrid").innerHTML = RIGHT_LABELS.map(([k, lbl]) => {
+        const on = !!(DR_RIGHTS.rights && DR_RIGHTS.rights[k]);
+        return `<button class="btn ${on ? 'on' : ''}" onclick="flipRight('${k}')">${on ? '✓ ' : ''}${lbl}</button>`;
+      }).join("");
+    }
+
+    function flipRight(k) {
+      if (!DR_RIGHTS || !DR_RIGHTS.rights) return;
+      DR_RIGHTS.rights[k] = !DR_RIGHTS.rights[k];
+      renderDrawerRights();
+    }
+
+    async function toggleSentinelAdmin() {
+      if (!DRAWER_USER || !DR_RIGHTS) return;
+      const next = !DR_RIGHTS.sentinel_admin;
+      try {
+        await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, sentinel_admin: next
+        });
+        DR_RIGHTS.sentinel_admin = next;
+        renderDrawerRights();
+        toast(next ? "Approved as Sentinel Admin!" : "Removed Sentinel Admin.");
+      } catch (e) { toast(e.message); }
+    }
+
+    async function saveMemberRights() {
+      if (!DRAWER_USER || !DR_RIGHTS) return;
+      try {
+        const r = await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, rights: DR_RIGHTS.rights
+        });
+        toast(r.message || "Rights updated!");
+      } catch (e) { toast(e.message); }
+    }
+
+    async function demoteMember() {
+      if (!DRAWER_USER) return;
+      try {
+        const r = await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, sentinel_admin: false, demote: true
+        });
+        toast(r.message || "Demoted!");
+        closeDrawer();
+      } catch (e) { toast(e.message); }
+    }
+    
     function closeDrawer() { document.getElementById("drawerBackdrop").classList.remove("open"); }
     async function runMemberAction(action) {
       if (!DRAWER_USER) return;
