@@ -2173,6 +2173,20 @@ class SentinelRoseHandlers:
                 await message.reply("⚠️ Tags must be <b>16 characters or fewer</b> (no emoji).", parse_mode="HTML")
                 return
 
+            # 1. Unlock manual override and hand member back to Framed / Sleek auto-tags
+            if tag.lower() in ("auto", "unlock"):
+                ok, err = await self._set_member_tag_api(bot, message.chat.id, uid, "")
+                if ok:
+                    await self.db.set_member_tag_state(message.chat.id, uid, name, "", locked=False)
+                    new_tag = await sync_auto_tag(bot, self.db, message.chat.id, uid, force=True)
+                    msg = f"🏷 Unlocked manual tag for <b>{html.escape(name)}</b>."
+                    if new_tag:
+                        msg += f" Auto-tag applied: <code>{html.escape(new_tag)}</code>"
+                    await message.reply(msg, parse_mode="HTML")
+                else:
+                    await message.reply(f"❌ Failed to clear tag: <code>{html.escape(err)}</code>", parse_mode="HTML")
+                return
+
             try:
                 cm = await bot.get_chat_member(message.chat.id, uid)
             except Exception as e:
@@ -2194,6 +2208,8 @@ class SentinelRoseHandlers:
 
             ok, err = await self._set_member_tag_api(bot, message.chat.id, uid, tag)
             if ok:
+                # 2. Save manual tag lock state so auto-tags respect manual overrides
+                await self.db.set_member_tag_state(message.chat.id, uid, name, tag, locked=bool(tag))
                 msg = f"🏷 Removed tag for {_mention(uid, name)}." if not tag else f"🏷 Tagged {_mention(uid, name)} → <code>{html.escape(tag)}</code>"
                 await message.reply(msg, parse_mode="HTML")
             else:
@@ -2203,8 +2219,7 @@ class SentinelRoseHandlers:
                 elif "tag_invalid" in err.lower():
                     hint = "\n<i>Telegram member tags must be 0–16 characters with no emoji.</i>"
                 await message.reply(f"❌ Failed to set tag: <code>{html.escape(err)}</code>{hint}", parse_mode="HTML")
-
-        # ===== DIRECT SHORTCUT: /react, /unreact, /reacts =====
+                
         @r.message(Command("react", "reacts"), grp)
         async def cmd_react(message: Message, bot: Bot):
             if not message.from_user or not await self.is_approved_admin(bot, message.chat.id, message.from_user.id):
@@ -2265,6 +2280,7 @@ class SentinelRoseHandlers:
             )
             text, kb = await self._build_react_item_view(message.chat.id, trig, notice="Reply text saved!")
             await message.reply(text, parse_mode="HTML", reply_markup=kb, disable_web_page_preview=True)
+            
 
         @r.message(Command("unreact", "rmreact"), grp)
         async def cmd_unreact(message: Message, bot: Bot):
