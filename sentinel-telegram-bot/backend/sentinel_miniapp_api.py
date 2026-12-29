@@ -112,6 +112,14 @@ class MemberActionReq(BaseModel):
     reason: str = ""
     tag: str = ""
 
+class AdminRightsReq(BaseModel):
+    chat_id: int
+    user_id: int
+    display_name: str = "Member"
+    sentinel_admin: Optional[bool] = None
+    rights: Optional[dict[str, bool]] = None
+    demote: bool = False
+
 
 class SyncTagsReq(BaseModel):
     chat_id: int
@@ -385,6 +393,90 @@ def create_miniapp_router(
             }
 
         raise HTTPException(status_code=400, detail="Unsupported action.")
+
+    @router.get("/admin/member-rights")
+    async def get_member_rights(
+        chat_id: int = Query(...),
+        user_id: int = Query(...),
+        x_telegram_init_data: str = Header(default=""),
+    ):
+        _, role = await _require_admin(chat_id, x_telegram_init_data)
+        if role != "owner":
+            raise HTTPException(status_code=403, detail="Owner only.")
+
+        is_sentinel_admin = await db.is_rose_admin(chat_id, user_id)
+        tg_status = "member"
+        rights = {
+            "can_delete_messages": False,
+            "can_restrict_members": False,
+            "can_pin_messages": False,
+            "can_invite_users": False,
+            "can_manage_video_chats": False,
+            "can_manage_tags": False,
+        }
+        try:
+            cm = await bot.get_chat_member(chat_id, user_id)
+            tg_status = str(cm.status.value if hasattr(cm.status, "value") else cm.status)
+            if cm.status == ChatMemberStatus.ADMINISTRATOR:
+                for k in rights:
+                    rights[k] = bool(getattr(cm, k, False))
+        except Exception:
+            pass
+
+        return {
+            "user_id": user_id,
+            "tg_status": tg_status,
+            "sentinel_admin": is_sentinel_admin,
+            "rights": rights,
+        }
+
+    @router.post("/admin/member-rights")
+    async def update_member_rights(req: AdminRightsReq, x_telegram_init_data: str = Header(default="")):
+        user, role = await _require_admin(req.chat_id, x_telegram_init_data)
+        if role != "owner":
+            raise HTTPException(status_code=403, detail="Only the group owner can edit admin rights.")
+
+        if req.sentinel_admin is not None:
+            if req.sentinel_admin:
+                await db.grant_rose_admin(req.chat_id, req.user_id, req.display_name, int(user["id"]))
+            else:
+                await db.revoke_rose_admin(req.chat_id, req.user_id)
+
+        if req.demote:
+            try:
+                await bot.promote_chat_member(
+                    chat_id=req.chat_id,
+                    user_id=req.user_id,
+                    can_manage_chat=False,
+                    can_delete_messages=False,
+                    can_restrict_members=False,
+                    can_pin_messages=False,
+                    can_invite_users=False,
+                    can_manage_video_chats=False,
+                    can_promote_members=False,
+                    can_change_info=False,
+                )
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=f"Demote failed: {e}")
+            return {"ok": True, "message": f"Demoted {req.display_name}."}
+
+        if req.rights is not None:
+            allowed_keys = {
+                "can_delete_messages",
+                "can_restrict_members",
+                "can_pin_messages",
+                "can_invite_users",
+                "can_manage_video_chats",
+                "can_manage_tags",
+            }
+            payload = {k: bool(v) for k, v in req.rights.items() if k in allowed_keys}
+            try:
+                await bot.promote_chat_member(chat_id=req.chat_id, user_id=req.user_id, **payload)
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=f"Telegram rejected rights update: {e}")
+
+        return {"ok": True, "message": f"Updated rights for {req.display_name}."}
+    
 
     @router.post("/admin/sync-tags")
     async def admin_sync_tags(req: SyncTagsReq, x_telegram_init_data: str = Header(default="")):
