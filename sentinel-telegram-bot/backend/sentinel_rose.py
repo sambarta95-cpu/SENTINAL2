@@ -1,3 +1,4 @@
+from sentinel_tags import sync_auto_tag
 import asyncio
 import html
 import os
