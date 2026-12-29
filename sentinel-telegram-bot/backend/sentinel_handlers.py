@@ -85,24 +85,21 @@ class SentinelFeatureHandlers:
         )
 
     def _card_customizer_keyboard(self, owner_uid: int, prefs: dict[str, str]) -> InlineKeyboardMarkup:
-        cur_tpl = prefs.get("template", "midnight_violet")
+        cur_tpl = prefs.get("template", "sentinel_signature")
+        if cur_tpl == "midnight_violet":
+            cur_tpl = "sentinel_signature"
         cur_shape = prefs.get("avatar_shape", "circle")
         tpl_items = list(CARD_TEMPLATES.items())
-        row1 = [
-            InlineKeyboardButton(
-                text=("✓ " if k == cur_tpl else "") + v["label"],
-                callback_data=f"scard:{owner_uid}:tpl:{k}",
-            )
-            for k, v in tpl_items[:3]
-        ]
-        row2 = [
-            InlineKeyboardButton(
-                text=("✓ " if k == cur_tpl else "") + v["label"],
-                callback_data=f"scard:{owner_uid}:tpl:{k}",
-            )
-            for k, v in tpl_items[3:6]
-        ]
-        row3 = [
+        rows = []
+        for i in range(0, len(tpl_items), 3):
+            rows.append([
+                InlineKeyboardButton(
+                    text=("✓ " if k == cur_tpl else "") + v["label"],
+                    callback_data=f"scard:{owner_uid}:tpl:{k}",
+                )
+                for k, v in tpl_items[i : i + 3]
+            ])
+        rows.append([
             InlineKeyboardButton(
                 text=("✓ " if cur_shape == "circle" else "") + "Circle Avatar",
                 callback_data=f"scard:{owner_uid}:shape:circle",
@@ -111,11 +108,9 @@ class SentinelFeatureHandlers:
                 text=("✓ " if cur_shape == "rounded" else "") + "Rounded Avatar",
                 callback_data=f"scard:{owner_uid}:shape:rounded",
             ),
-        ]
-        row4 = [
-            InlineKeyboardButton(text="✅ Done", callback_data=f"scard:{owner_uid}:close:menu")
-        ]
-        return InlineKeyboardMarkup(inline_keyboard=[row1, row2, row3, row4])
+        ])
+        rows.append([InlineKeyboardButton(text="✅ Done", callback_data=f"scard:{owner_uid}:close:menu")])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
 
     async def _build_board_image(self, bot: Bot, chat_id: int, chat_title: str, period: str) -> bytes:
         now = time.time()
