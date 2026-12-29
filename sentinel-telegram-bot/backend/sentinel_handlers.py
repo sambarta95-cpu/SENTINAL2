@@ -143,6 +143,33 @@ class SentinelFeatureHandlers:
         r = self.router
         grp = F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP})
 
+        # ... your existing @r.message(Command("rank"), grp), /lb, /rep handlers ...
+
+        @r.message(Command("quote", "q"), grp)
+        async def cmd_quote(message: Message):
+            if not message.from_user or not message.reply_to_message:
+                await message.reply(
+                    "Reply to a message with <code>/quote</code> to save it to the Quote Vault.",
+                    parse_mode="HTML",
+                )
+                return
+            rep = message.reply_to_message
+            txt = (rep.text or rep.caption or "").strip()
+            if not txt or not rep.from_user:
+                await message.reply("Reply to a text message to quote it.")
+                return
+            await self.db.add_quote(
+                message.chat.id,
+                rep.from_user.id,
+                rep.from_user.full_name,
+                txt,
+                message.from_user.id,
+            )
+            await message.reply(
+                "📜 <b>Saved to the Group Quote Vault!</b> View it in the Sentinel Mini App.",
+                parse_mode="HTML",
+            )
+
         # /approve & /unapprove
         @r.message(Command("approve"), grp)
         async def cmd_approve(message: Message, bot: Bot):
