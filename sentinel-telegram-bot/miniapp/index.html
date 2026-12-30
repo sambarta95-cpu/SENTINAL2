@@ -45,9 +45,7 @@
       transition: background 0.45s var(--ease-spring);
     }
 
-    /* =========================================
-       CINEMATIC SPLASH SCREEN
-       ========================================= */
+    /* CINEMATIC SPLASH SCREEN */
     .splash-screen {
       position: fixed;
       inset: 0;
@@ -144,42 +142,21 @@
       animation: lineExpand 0.6s var(--ease-spring) 0.66s forwards;
     }
 
-    @keyframes splashAuraIn {
-      to { opacity: 0.9; transform: scale(1.15); }
-    }
-    @keyframes drawStroke {
-      to { stroke-dashoffset: 0; }
-    }
-    @keyframes corePop {
-      from { opacity: 0; transform: scale(0.3); }
-      to { opacity: 1; transform: scale(1); }
-    }
-    @keyframes wordmarkIn {
-      to { opacity: 1; transform: translateY(0); letter-spacing: 7px; padding-left: 7px; }
-    }
-    @keyframes shimmerSweep {
-      0% { background-position: 120% 0; }
-      100% { background-position: -100% 0; }
-    }
-    @keyframes taglineIn {
-      to { opacity: 0.92; transform: translateY(0); }
-    }
-    @keyframes lineExpand {
-      to { opacity: 1; transform: scaleX(1); }
-    }
+    @keyframes splashAuraIn { to { opacity: 0.9; transform: scale(1.15); } }
+    @keyframes drawStroke { to { stroke-dashoffset: 0; } }
+    @keyframes corePop { from { opacity: 0; transform: scale(0.3); } to { opacity: 1; transform: scale(1); } }
+    @keyframes wordmarkIn { to { opacity: 1; transform: translateY(0); letter-spacing: 7px; padding-left: 7px; } }
+    @keyframes shimmerSweep { 0% { background-position: 120% 0; } 100% { background-position: -100% 0; } }
+    @keyframes taglineIn { to { opacity: 0.92; transform: translateY(0); } }
+    @keyframes lineExpand { to { opacity: 1; transform: scaleX(1); } }
 
-    /* =========================================
-       APP SHELL (SCALES BACK WHEN DRAWER OPENS)
-       ========================================= */
+    /* APP SHELL */
     .app-shell {
       transition: transform 0.42s var(--ease-spring), filter 0.35s ease;
       transform-origin: center top;
       will-change: transform;
     }
-    .app-shell.drawer-open {
-      transform: scale(0.965);
-      filter: brightness(0.78);
-    }
+    .app-shell.drawer-open { transform: scale(0.965); filter: brightness(0.78); }
 
     .header {
       position: sticky; top: 0; z-index: 20;
@@ -225,20 +202,14 @@
     }
 
     .view { animation: viewEnter 0.38s var(--ease-spring) both; }
-    .view > .card, .view > .holo-stage { animation: cardRise 0.44s var(--ease-spring) both; }
+    .view > .card { animation: cardRise 0.44s var(--ease-spring) both; }
     .view > *:nth-child(2) { animation-delay: 0.04s; }
     .view > *:nth-child(3) { animation-delay: 0.08s; }
     .view > *:nth-child(4) { animation-delay: 0.12s; }
     .view > *:nth-child(5) { animation-delay: 0.16s; }
 
-    @keyframes viewEnter {
-      from { opacity: 0; transform: translateY(10px) scale(0.99); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
-    }
-    @keyframes cardRise {
-      from { opacity: 0; transform: translateY(14px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
+    @keyframes viewEnter { from { opacity: 0; transform: translateY(10px) scale(0.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes cardRise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
 
     .pulse-strip {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -250,10 +221,8 @@
     .pulse-metrics b { color: var(--accent); font-size: 13px; }
     .pulse-ring { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--ok); }
 
-    /* =========================================
-       WALLET-STYLE 3D PHYSICS RANK CARD
-       ========================================= */
-    .holo-stage { perspective: 1050px; margin-bottom: 14px; }
+    /* WALLET-STYLE 3D PHYSICS RANK CARD */
+    .holo-stage { perspective: 850px; margin-bottom: 14px; }
     .rank-preview {
       border-radius: 24px;
       padding: 17px;
@@ -268,7 +237,8 @@
         0 18px 42px rgba(0,0,0,0.52),
         0 0 32px -8px var(--glow),
         inset 0 1px 0 rgba(255,255,255,0.22);
-      transform-style: preserve-3d;
+      transform-style: flat;
+      touch-action: none;
       will-change: transform;
     }
     .holo-sheen {
@@ -277,7 +247,7 @@
       pointer-events: none;
       opacity: 0.72;
       mix-blend-mode: screen;
-      background: radial-gradient(circle at 50% 50%, rgba(255,255,255,0.26) 0%, rgba(176,140,255,0.12) 28%, transparent 62%);
+      background: radial-gradient(circle at 50% 50%, rgba(255,255,255,0.28) 0%, rgba(176,140,255,0.14) 28%, transparent 62%);
       transform: translate3d(0, 0, 0);
       will-change: transform, opacity;
     }
@@ -289,7 +259,7 @@
       background: linear-gradient(125deg, transparent 20%, rgba(255,255,255,0.11) 48%, transparent 76%);
       opacity: 0.45;
     }
-    .rp-top, .rp-bar-wrap, .stat-grid { position: relative; z-index: 2; transform: translateZ(18px); }
+    .rp-top, .rp-bar-wrap, .stat-grid { position: relative; z-index: 2; }
     .rp-top { display: flex; align-items: center; gap: 13px; }
     .rp-avatar {
       width: 58px; height: 58px; flex-shrink: 0; display: grid; place-items: center;
@@ -428,16 +398,20 @@
       background-size: 200% 100%;
       animation: skelShimmer 1.2s infinite linear;
     }
-    @keyframes skelShimmer {
-      from { background-position: 200% 0; }
-      to { background-position: -200% 0; }
-    }
+    @keyframes skelShimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
     .floating-search-wrap {
-      position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
-      width: calc(100% - 28px); max-width: 652px; z-index: 35;
+      position: fixed;
+      bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+      left: 50%;
+      transform: translateX(-50%);
+      width: calc(100% - 28px);
+      max-width: 652px;
+      z-index: 35;
+      pointer-events: none;
     }
     .search-results-pop {
+      display: none;
       background: rgba(16, 13, 32, 0.96);
       border: 1px solid var(--glass-border); border-radius: 18px;
       padding: 8px; margin-bottom: 8px; max-height: 220px; overflow-y: auto;
@@ -445,8 +419,9 @@
       opacity: 0; transform: translateY(10px) scale(0.98); pointer-events: none;
       transition: opacity 0.22s var(--ease-spring), transform 0.24s var(--ease-spring);
     }
-    .search-results-pop.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    .search-results-pop.open { display: block; opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
     .oneui-search {
+      pointer-events: auto;
       display: flex; align-items: center; gap: 10px;
       padding: 10px 16px; border-radius: 999px;
       background: rgba(20, 17, 42, 0.9);
@@ -459,7 +434,7 @@
     .oneui-search input::placeholder { color: var(--muted); }
 
     .bottom-nav {
-      position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 45;
       background: rgba(10, 8, 22, 0.92);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
@@ -475,6 +450,7 @@
     }
     .nav-btn:active { transform: scale(0.9); }
     .nav-btn span.ic { font-size: 17px; transition: transform 0.25s var(--ease-spring); }
+    .nav-btn svg, .nav-btn span { pointer-events: none; }
     .nav-btn.active { color: var(--accent); background: rgba(255,255,255,0.06); }
     .nav-btn.active span.ic { transform: translateY(-2px) scale(1.08); }
 
@@ -839,3 +815,980 @@
       </div>
     </div>
   </div>
+
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      try { if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (_) {}
+      try { if (tg.setHeaderColor) tg.setHeaderColor("#070612"); } catch (_) {}
+      try { if (tg.setBackgroundColor) tg.setBackgroundColor("#070612"); } catch (_) {}
+    }
+
+    function haptic(type = "light") {
+      if (!tg || !tg.HapticFeedback) return;
+      try {
+        if (type === "select") tg.HapticFeedback.selectionChanged();
+        else if (type === "success" || type === "error" || type === "warning") tg.HapticFeedback.notificationOccurred(type);
+        else tg.HapticFeedback.impactOccurred(type);
+      } catch (_) {}
+    }
+
+    /* MONOCHROME OUTLINE SVG ICON ENGINE */
+    const SVG_PATHS = {
+      card: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 10h4"/><path d="M7 14h8"/>',
+      trophy: '<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4v2a3 3 0 0 0 3 3"/><path d="M17 6h3v2a3 3 0 0 1-3 3"/>',
+      scroll: '<path d="M8 3h10a2 2 0 0 1 2 2v13a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2h2z"/><path d="M9 8h6"/><path d="M9 12h6"/><path d="M9 16h4"/>',
+      sliders: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/><circle cx="9" cy="6" r="2" fill="#0a0816"/><circle cx="15" cy="12" r="2" fill="#0a0816"/><circle cx="10" cy="18" r="2" fill="#0a0816"/>',
+      activity: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+      lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+      unlock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>',
+      cmd: '<path d="M4 17l6-5-6-5"/><path d="M12 19h8"/>',
+      greet: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M16 11h6"/>',
+      bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>',
+      ban: '<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',
+      upload: '<path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+      search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+      mute: '<path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M22 9l-6 6"/><path d="M16 9l6 6"/>',
+      warn: '<path d="M10.3 3.8L2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><circle cx="12" cy="16.5" r=".7" fill="currentColor"/>',
+      check: '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.3 2.3 4.7-5.3"/>',
+      crown: '<path d="M3 18h18l-1.5-10-4.5 4-3-6-3 6-4.5-4L3 18z"/>',
+      trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/>',
+      pin: '<path d="M12 17v5"/><path d="M8 4h8l-1 6 3 3H6l3-3-1-6z"/>',
+      userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M16 11h6"/>',
+      mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
+      tag: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V4h9l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="8.5" r="1.2" fill="currentColor"/>',
+      circle: '<circle cx="12" cy="12" r="8"/>',
+      square: '<rect x="4" y="4" width="16" height="16" rx="4"/>',
+      users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+      spark: '<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/>',
+      user: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>',
+      dotOn: '<circle cx="12" cy="12" r="5" fill="#34e0a2" stroke="none"/>',
+      dotOff: '<circle cx="12" cy="12" r="5" fill="#fb6280" stroke="none"/>',
+      x: '<path d="M18 6L6 18"/><path d="M6 6l12 12"/>',
+      diamond: '<path d="M6 4h12l4 6-10 11L2 10l4-6z"/><path d="M2 10h20"/>',
+    };
+
+    function ic(name, size = 15) {
+      const p = SVG_PATHS[name] || SVG_PATHS.spark;
+      return `<svg class="svg-ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-2px;flex-shrink:0;">${p}</svg>`;
+    }
+
+    function upgradeStaticIcons() {
+      const navMap = { card: "card", boards: "trophy", chronicle: "scroll", studio: "sliders", activity: "activity" };
+      document.querySelectorAll(".nav-btn").forEach(btn => {
+        const span = btn.querySelector(".ic");
+        if (span && navMap[btn.dataset.v]) span.innerHTML = ic(navMap[btn.dataset.v], 18);
+      });
+
+      const stMap = {
+        locks: [ic("lock", 13), "Locks"],
+        cmds: [ic("cmd", 13), "Commands"],
+        greet: [ic("greet", 13), "Greetings"],
+        reacts: [ic("bolt", 13), "Reactions"],
+        bl: [ic("ban", 13), "Blacklist"],
+        import: [ic("upload", 13), "Import"],
+      };
+      document.querySelectorAll("#studioTabs .tab-chip").forEach(b => {
+        const m = stMap[b.dataset.st];
+        if (m) b.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${m[0]}<span>${m[1]}</span></span>`;
+      });
+
+      const pulseM = document.querySelector(".pulse-metrics");
+      if (pulseM) {
+        pulseM.innerHTML = `
+          <span style="display:inline-flex;align-items:center;gap:5px;">${ic("bolt", 14)}<b id="pulseVel">0.0</b>/m</span>
+          <span style="display:inline-flex;align-items:center;gap:5px;">${ic("users", 14)}<b id="pulseAct">0</b> active</span>
+        `;
+      }
+
+      const searchIc = document.querySelector(".oneui-search > span");
+      if (searchIc) searchIc.innerHTML = ic("search", 15);
+      const clearBtn = document.getElementById("clearSearchBtn");
+      if (clearBtn) clearBtn.innerHTML = ic("x", 14);
+
+      const sc = document.getElementById("shapeCircle");
+      const sr = document.getElementById("shapeRounded");
+      if (sc) sc.innerHTML = `${ic("circle", 14)} Circle`;
+      if (sr) sr.innerHTML = `${ic("square", 14)} Rounded`;
+
+      const unlockBtn = document.querySelector("#st-locks .btn.danger");
+      if (unlockBtn) unlockBtn.innerHTML = `${ic("unlock", 14)} Unlock Everything`;
+      const syncBtn = document.querySelector("#st-greet .btn.primary");
+      if (syncBtn) syncBtn.innerHTML = `${ic("tag", 14)} Sync Framed / Sleek Auto-Tags Now`;
+      const dzIc = document.querySelector(".dropzone > div");
+      if (dzIc) dzIc.innerHTML = ic("upload", 24);
+      const impBtn = document.querySelector("#importPreview .btn.primary");
+      if (impBtn) impBtn.innerHTML = `${ic("upload", 14)} Import into Sentinel DB`;
+
+      const dBtns = document.querySelectorAll(".drawer .chip-grid:first-of-type .btn");
+      if (dBtns.length >= 4) {
+        dBtns[0].innerHTML = `${ic("mute", 15)} Mute 1h`;
+        dBtns[1].innerHTML = `${ic("warn", 15)} Warn`;
+        dBtns[2].innerHTML = `${ic("check", 15)} Approve`;
+        dBtns[3].innerHTML = `${ic("ban", 15)} Ban`;
+      }
+      const ownerTitle = document.querySelector("#ownerRightsBox .section-title");
+      if (ownerTitle) ownerTitle.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${ic("crown", 13)} Owner: Admin &amp; Custom Rights</span>`;
+      const drClose = document.querySelector(".drawer button[onclick='closeDrawer()']");
+      if (drClose) drClose.innerHTML = ic("x", 14);
+    }
+
+    /* APP STATE & HELPERS */
+    let STATE = null;
+    let ACTIVE_CHAT = null;
+    let DRAWER_USER = null;
+    let PARSED_IMPORT = null;
+    let BOARD_ROWS = [];
+    let DR_RIGHTS = null;
+    const MEMBER_REGISTRY = new Map();
+    const SPLASH_START = performance.now();
+    let SPLASH_DISMISSED = false;
+
+    const RIGHT_LABELS = [
+      ["can_delete_messages", "trash", "Delete Msgs"],
+      ["can_restrict_members", "ban", "Ban / Mute"],
+      ["can_pin_messages", "pin", "Pin Msgs"],
+      ["can_invite_users", "userPlus", "Invite Users"],
+      ["can_manage_video_chats", "mic", "Video Chats"],
+      ["can_manage_tags", "tag", "Manage Tags"],
+    ];
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function stripEmoji(s) {
+      return String(s ?? "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, "").trim() || String(s ?? "");
+    }
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(window._tTimer);
+      window._tTimer = setTimeout(() => { el.classList.remove("show"); }, 2400);
+    }
+
+    function dismissSplash() {
+      if (SPLASH_DISMISSED) return;
+      SPLASH_DISMISSED = true;
+      const elapsed = performance.now() - SPLASH_START;
+      const wait = Math.max(0, 1250 - elapsed);
+      setTimeout(() => {
+        haptic("light");
+        const sp = document.getElementById("splashScreen");
+        if (sp) {
+          sp.classList.add("exit");
+          setTimeout(() => sp.remove(), 700);
+        }
+      }, wait);
+    }
+
+    async function api(path, method = "GET", body = null) {
+      const headers = { "X-Telegram-Init-Data": tg ? (tg.initData || "") : "" };
+      if (body) headers["Content-Type"] = "application/json";
+      const res = await fetch("/api/miniapp" + path, { method, headers, body: body ? JSON.stringify(body) : null });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Request failed");
+      return data;
+    }
+
+    function applyAmbientTheme(tplId) {
+      if (!STATE || !STATE.templates) return;
+      const t = STATE.templates.find(x => x.id === tplId) || STATE.templates[0];
+      if (!t) return;
+      const r = document.documentElement.style;
+      r.setProperty("--accent", t.accent);
+      r.setProperty("--accent2", t.accent2);
+      r.setProperty("--glow", t.glow);
+      r.setProperty("--bg-top", t.bg_top);
+      r.setProperty("--bg-bot", t.bg_bot);
+      if (tg && tg.setHeaderColor) { try { tg.setHeaderColor(t.bg_top || "#070612"); } catch (_) {} }
+    }
+
+    /* WALLET-STYLE 3D PHONE-TILT & SPRING PHYSICS */
+    (function initWalletPhysics() {
+      const card = document.getElementById("cardPreview");
+      const sheen = document.getElementById("holoSheen");
+      if (!card || !sheen) return;
+
+      let targetX = 0, targetY = 0;
+      let curX = 0, curY = 0;
+      let baseBeta = null, baseGamma = null;
+      let baseAx = null, baseAy = null;
+      let pointerActive = false;
+      let hasNativeSensor = false;
+
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+      function tick() {
+        if (!pointerActive) {
+          if (tg && tg.DeviceOrientation && tg.DeviceOrientation.isStarted) {
+            const b = tg.DeviceOrientation.beta;
+            const g = tg.DeviceOrientation.gamma;
+            if (typeof b === "number" && typeof g === "number" && (b !== 0 || g !== 0)) {
+              hasNativeSensor = true;
+              const bDeg = b * (180 / Math.PI);
+              const gDeg = g * (180 / Math.PI);
+              if (baseBeta === null) { baseBeta = bDeg; baseGamma = gDeg; }
+              baseBeta += (bDeg - baseBeta) * 0.008;
+              baseGamma += (gDeg - baseGamma) * 0.008;
+              targetX = clamp((baseBeta - bDeg) * 0.85, -16, 16);
+              targetY = clamp((gDeg - baseGamma) * 0.9, -18, 18);
+            }
+          }
+          if (!hasNativeSensor && tg && tg.Accelerometer && tg.Accelerometer.isStarted) {
+            const ax = tg.Accelerometer.x;
+            const ay = tg.Accelerometer.y;
+            if (typeof ax === "number" && typeof ay === "number" && (ax !== 0 || ay !== 0)) {
+              if (baseAx === null) { baseAx = ax; baseAy = ay; }
+              baseAx += (ax - baseAx) * 0.008;
+              baseAy += (ay - baseAy) * 0.008;
+              targetY = clamp((ax - baseAx) * 4.2, -18, 18);
+              targetX = clamp((ay - baseAy) * 3.8, -16, 16);
+            }
+          }
+        }
+
+        curX += (targetX - curX) * 0.14;
+        curY += (targetY - curY) * 0.14;
+
+        card.style.transform = `rotateX(${curX.toFixed(2)}deg) rotateY(${curY.toFixed(2)}deg)`;
+        sheen.style.transform = `translate3d(${(-curY * 2.8).toFixed(1)}%, ${(curX * 2.5).toFixed(1)}%, 0)`;
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+
+      try {
+        if (tg && tg.DeviceOrientation && typeof tg.DeviceOrientation.start === "function") {
+          tg.DeviceOrientation.start({ refresh_rate: 60, need_absolute: false });
+        }
+      } catch (_) {}
+      try {
+        if (tg && tg.Accelerometer && typeof tg.Accelerometer.start === "function") {
+          tg.Accelerometer.start({ refresh_rate: 60 });
+        }
+      } catch (_) {}
+
+      function bindWebOrientation() {
+        window.addEventListener("deviceorientation", e => {
+          if (pointerActive || hasNativeSensor || e.beta === null || e.gamma === null) return;
+          if (baseBeta === null) { baseBeta = e.beta; baseGamma = e.gamma; }
+          baseBeta += (e.beta - baseBeta) * 0.008;
+          baseGamma += (e.gamma - baseGamma) * 0.008;
+          targetX = clamp((baseBeta - e.beta) * 0.85, -16, 16);
+          targetY = clamp((e.gamma - baseGamma) * 0.9, -18, 18);
+        }, { passive: true });
+      }
+      bindWebOrientation();
+
+      let permRequested = false;
+      function requestIosMotion() {
+        if (permRequested) return;
+        permRequested = true;
+        if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+          DeviceOrientationEvent.requestPermission().then(state => {
+            if (state === "granted") bindWebOrientation();
+          }).catch(() => {});
+        }
+      }
+
+      function onPointer(cx, cy) {
+        pointerActive = true;
+        const rect = card.getBoundingClientRect();
+        const px = (cx - rect.left) / rect.width;
+        const py = (cy - rect.top) / rect.height;
+        targetX = clamp((0.5 - py) * 24, -16, 16);
+        targetY = clamp((px - 0.5) * 26, -18, 18);
+      }
+      function endPointer() {
+        pointerActive = false;
+        targetX = 0; targetY = 0;
+        baseBeta = null; baseGamma = null;
+        baseAx = null; baseAy = null;
+      }
+
+      card.addEventListener("click", requestIosMotion);
+      card.addEventListener("mousemove", e => onPointer(e.clientX, e.clientY));
+      card.addEventListener("mouseleave", endPointer);
+      card.addEventListener("touchstart", e => {
+        requestIosMotion();
+        if (e.touches[0]) onPointer(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      card.addEventListener("touchmove", e => {
+        if (e.touches[0]) onPointer(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      card.addEventListener("touchend", endPointer);
+    })();
+
+    /* BOOTSTRAP & RENDERERS */
+    async function loadBootstrap(chatId = null) {
+      try {
+        const q = chatId ? `?chat_id=${chatId}` : "";
+        STATE = await api("/bootstrap" + q);
+        ACTIVE_CHAT = STATE.active_chat_id;
+        renderAll();
+        if (ACTIVE_CHAT) loadBoard("all");
+      } catch (e) {
+        toast(e.message);
+      } finally {
+        dismissSplash();
+      }
+    }
+
+    function renderAll() {
+      const isAdmin = STATE.role === "owner" || STATE.role === "admin";
+      const pill = document.getElementById("rolePill");
+      pill.textContent = STATE.role.toUpperCase();
+      pill.className = "role-pill" + (STATE.role === "owner" ? " owner" : "");
+
+      document.querySelectorAll(".admin-only").forEach(el => el.classList.toggle("hidden", !isAdmin));
+      document.getElementById("pulseStrip").classList.toggle("hidden", !isAdmin || !STATE.admin);
+      document.getElementById("floatingSearchWrap").classList.toggle("hidden", !isAdmin || !STATE.admin);
+
+      const sel = document.getElementById("chatSelect");
+      sel.innerHTML = (STATE.chats || []).map(c =>
+        `<option value="${c.chat_id}" ${c.chat_id === ACTIVE_CHAT ? "selected" : ""}>${esc(c.title)}</option>`
+      ).join("");
+      sel.onchange = () => { haptic("select"); loadBootstrap(Number(sel.value)); };
+
+      if (!ACTIVE_CHAT) return;
+
+      const p = STATE.profile || {};
+      const prefs = STATE.card_prefs || { template: "sentinel_signature", avatar_shape: "circle", tagline: "" };
+      applyAmbientTheme(prefs.template);
+
+      const name = p.name || STATE.user.first_name || "Member";
+      const tagStr = (STATE.badge && STATE.badge.tag) ? STATE.badge.tag : `「★ ʟᴠʟ ${p.level || 1}」`;
+
+      document.getElementById("rpAvatar").textContent = name[0].toUpperCase();
+      document.getElementById("rpAvatar").className = "rp-avatar" + (prefs.avatar_shape === "rounded" ? " rounded" : "");
+      document.getElementById("rpName").textContent = name;
+      document.getElementById("rpHandle").textContent = p.username ? `@${p.username}` : `ID ${p.user_id}`;
+      document.getElementById("rpBadge").textContent = tagStr;
+      document.getElementById("rpLvl").textContent = p.level || 1;
+      document.getElementById("rpXp").textContent = `${(p.current_xp||0).toLocaleString()} / ${(p.needed_xp||100).toLocaleString()} msgs (${p.percent||0}%)`;
+      document.getElementById("rpFill").style.width = `${Math.max(5, p.percent || 0)}%`;
+      document.getElementById("rpRank").textContent = p.rank ? `#${p.rank}` : "—";
+      document.getElementById("rpMsgs").textContent = (p.total_messages || 0).toLocaleString();
+      document.getElementById("rpStreak").textContent = `${p.current_streak || 0}d · ${p.rep || 0}`;
+
+      document.getElementById("tgAv").textContent = name[0].toUpperCase();
+      document.getElementById("tgName").textContent = name;
+      document.getElementById("tgTag").textContent = tagStr;
+      document.getElementById("tgSampleMsg").textContent = prefs.tagline || "Good night everyone!";
+
+      const ins = STATE.insights || {};
+      if (ins.rival) {
+        document.getElementById("insRivalName").textContent = ins.rival.name.slice(0, 14);
+        document.getElementById("insRivalGap").textContent = `${ins.rival.gap} msgs for #${ins.rival.rank}`;
+      } else {
+        document.getElementById("insRivalName").innerHTML = `${ic("crown", 13)} Crowned`;
+        document.getElementById("insRivalGap").textContent = "Top of chat";
+      }
+      if (ins.archetype) {
+        document.getElementById("insArchLabel").innerHTML = `${ic("spark", 12)} ${esc(ins.archetype.label)}`;
+        document.getElementById("insArchWin").textContent = `Peak ${ins.archetype.window}`;
+      }
+      if (ins.top_duo) {
+        document.getElementById("insDuoName").textContent = ins.top_duo.target_name.slice(0, 14);
+        document.getElementById("insDuoCnt").textContent = `${ins.top_duo.reply_count} replies`;
+      } else {
+        document.getElementById("insDuoName").textContent = "—";
+        document.getElementById("insDuoCnt").textContent = "No replies yet";
+      }
+
+      document.getElementById("themeGrid").innerHTML = (STATE.templates || []).map(t =>
+        `<button class="btn ${prefs.template === t.id ? 'active' : ''}" onclick="savePrefs({template:'${t.id}'})">${ic("diamond", 13)} ${esc(stripEmoji(t.label))}</button>`
+      ).join("");
+      document.getElementById("shapeCircle").classList.toggle("active", prefs.avatar_shape !== "rounded");
+      document.getElementById("shapeRounded").classList.toggle("active", prefs.avatar_shape === "rounded");
+      document.getElementById("taglineInp").value = prefs.tagline || "";
+
+      renderChronicle();
+      if (isAdmin && STATE.admin) renderAdmin();
+    }
+
+    function renderChronicle() {
+      const ch = STATE.chronicle || {};
+      const isAdmin = STATE.role === "owner" || STATE.role === "admin";
+      document.getElementById("chrBusyDate").textContent = (ch.busiest_day && ch.busiest_day.date) || "No data";
+      document.getElementById("chrBusyCnt").textContent = `${((ch.busiest_day && ch.busiest_day.count) || 0).toLocaleString()} msgs`;
+      document.getElementById("chrClimber").textContent = ch.fastest_climber ? ch.fastest_climber.name : "—";
+      document.getElementById("chrClimberCnt").textContent = ch.fastest_climber ? `${ch.fastest_climber.weekly_msgs} msgs` : "No data";
+
+      const hall = ch.streak_hall || [];
+      document.getElementById("chrStreaks").innerHTML = hall.length ? hall.map((x, i) => `
+        <div class="list-row">
+          <div class="row"><span class="rank-num">#${i+1}</span><b>${esc(x.name)}</b></div>
+          <div style="color:var(--accent);font-weight:700;font-size:12px;">「${x.longest_streak} ᴅᴀʏ ↯」</div>
+        </div>
+      `).join("") : `<div class="sub">No streaks recorded yet.</div>`;
+
+      const quotes = ch.quotes || [];
+      document.getElementById("chrQuotes").innerHTML = quotes.length ? quotes.map(q => `
+        <div class="quote-card">
+          <div style="font-size:13px;line-height:1.45;">“${esc(q.quote_text)}”</div>
+          <div class="row" style="justify-content:space-between;margin-top:6px;">
+            <span class="sub">— <b>${esc(q.author_name)}</b> · ${esc(q.created_at)}</span>
+            ${isAdmin ? `<span class="sub" style="color:var(--danger);cursor:pointer;" onclick="deleteQuote(${Number(q.id)})">Delete</span>` : ""}
+          </div>
+        </div>
+      `).join("") : `<div class="sub">Reply to a great message with /quote to star it here.</div>`;
+    }
+
+    function renderAdmin() {
+      const a = STATE.admin;
+      const pl = a.pulse || { velocity_per_min: 0, active_30m: 0, health_pct: 100 };
+      const pv = document.getElementById("pulseVel");
+      const pa = document.getElementById("pulseAct");
+      if (pv) pv.textContent = Number(pl.velocity_per_min || 0).toFixed(1);
+      if (pa) pa.textContent = pl.active_30m || 0;
+      document.getElementById("pulseHealth").textContent = `${pl.health_pct}%`;
+      document.getElementById("healthArc").setAttribute("stroke-dashoffset", String(56.5 - (56.5 * pl.health_pct / 100)));
+
+      const lockSet = new Set(a.locks || []);
+      document.getElementById("locksGrid").innerHTML = a.lock_catalog.map(l => {
+        const on = lockSet.has(l.id);
+        return `<button class="btn ${on ? 'off' : ''}" onclick="toggleLock('${l.id}', ${!on})">${ic(on ? "lock" : "unlock", 14)} ${esc(stripEmoji(l.label))}</button>`;
+      }).join("");
+
+      const disSet = new Set(a.disabled_cmds || []);
+      document.getElementById("memberCmdsGrid").innerHTML = a.member_cmds.map(c => {
+        const off = disSet.has(c.id);
+        return `<button class="btn ${off ? 'off' : 'on'}" onclick="toggleCmd('${c.id}', ${!off})">${ic(off ? "dotOff" : "dotOn", 11)} /${c.id}</button>`;
+      }).join("");
+      document.getElementById("adminCmdsGrid").innerHTML = a.admin_cmds.map(c => {
+        const off = disSet.has(c.id);
+        return `<button class="btn ${off ? 'off' : 'on'}" onclick="toggleCmd('${c.id}', ${!off})">${ic(off ? "dotOff" : "dotOn", 11)} /${c.id}</button>`;
+      }).join("");
+
+      const st = a.settings || {};
+      const sw = [
+        ["welcome_enabled", "Welcome Message"],
+        ["clean_welcome", "Clean Previous Welcome"],
+        ["goodbye_enabled", "Goodbye Message"],
+        ["clean_service", "Clean Service Notices"],
+        ["reports_enabled", "Reports (@admin / /report)"],
+      ];
+      if (STATE.role === "owner") {
+        sw.unshift(["ai_mod_enabled", "AI Responses in Chat"]);
+      }
+      document.getElementById("greetSwitches").innerHTML = sw.map(([k, lbl]) => `
+        <div class="switch-row">
+          <span style="font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;">${k === 'ai_mod_enabled' ? ic('spark', 14) : ''}${lbl}</span>
+          <button class="btn ${st[k] ? 'on' : ''}" style="min-width:68px;padding:6px 10px;" onclick="toggleSetting('${k}', ${!st[k]})">${st[k] ? 'ON' : 'OFF'}</button>
+        </div>
+      `).join("");
+      document.getElementById("welcomeTxt").value = st.welcome_text || "";
+
+      document.getElementById("reactList").innerHTML = (a.reactions || []).length ? a.reactions.map((r, idx) => `
+        <div class="list-row">
+          <div>
+            <b>${esc(r.trigger_word)}</b>
+            <div class="sub">${esc(r.react_emoji || '')} ${esc((r.reply_text || '').replace(/<[^>]+>/g,'').slice(0,42))}</div>
+          </div>
+          <button class="btn danger" style="padding:6px 9px;" onclick="delReactionIdx(${idx})">${ic("x", 13)}</button>
+        </div>
+      `).join("") : `<div class="sub">No word reactions set yet.</div>`;
+
+      document.getElementById("blModeGrid").innerHTML = ["delete","warn","mute","ban"].map(m =>
+        `<button class="btn ${st.blacklist_mode === m ? 'active' : ''}" onclick="setBlMode('${m}')">${m.toUpperCase()}</button>`
+      ).join("");
+      document.getElementById("blChips").innerHTML = (a.blacklist || []).map((w, idx) =>
+        `<span class="bl-chip" onclick="rmBlacklistIdx(${idx})">${ic("x", 11)} ${esc(w)}</span>`
+      ).join("") || `<span class="sub">No blocked words.</span>`;
+
+      const td = a.today || {};
+      document.getElementById("actTotal").textContent = (td.total_messages_today || 0).toLocaleString();
+      document.getElementById("actUsers").textContent = (td.active_members_today || 0).toLocaleString();
+      document.getElementById("actFlags").textContent = ((td.warns_today || 0) + (td.hate_speech_today || 0)).toLocaleString();
+
+      (td.members || []).forEach(m => MEMBER_REGISTRY.set(Number(m.user_id), m));
+      document.getElementById("actMemberList").innerHTML = (td.members || []).length ? td.members.map(m => `
+        <div class="list-row" onclick="openDrawerById(${Number(m.user_id)})">
+          <div>
+            <b>${esc(m.name)}</b> ${m.manual_tag ? `<span class="sub">[${esc(m.manual_tag)}]</span>` : ""}
+            <div class="sub">${m.total} msgs · ${m.current_streak}d streak · ${m.warns} warns</div>
+          </div>
+          <span style="color:var(--accent);font-size:12px;font-weight:700;">Manage ›</span>
+        </div>
+      `).join("") : `<div class="sub">No messages logged today yet.</div>`;
+    }
+
+    async function loadBoard(period) {
+      haptic("select");
+      document.querySelectorAll("#lbTabs .tab-chip").forEach(b => b.classList.toggle("active", b.dataset.p === period));
+      const box = document.getElementById("lbList");
+      box.innerHTML = `<div class="skel-row"></div><div class="skel-row"></div><div class="skel-row"></div>`;
+      try {
+        const res = await api(`/leaderboard?chat_id=${ACTIVE_CHAT}&period=${period}`);
+        BOARD_ROWS = res.rows || [];
+        BOARD_ROWS.forEach(r => {
+          if (!MEMBER_REGISTRY.has(Number(r.user_id))) {
+            MEMBER_REGISTRY.set(Number(r.user_id), { user_id: r.user_id, name: r.name, username: r.username, manual_tag: "" });
+          }
+        });
+        const isAdmin = STATE.role === "owner" || STATE.role === "admin";
+        const unit = period === "rep" ? "rep" : (period === "streaks" ? "days" : "msgs");
+        box.innerHTML = BOARD_ROWS.length ? BOARD_ROWS.map(r => `
+          <div class="list-row" ${isAdmin ? `onclick="openDrawerById(${Number(r.user_id)})"` : ""}>
+            <div class="row">
+              <span class="rank-num">#${r.rank}</span>
+              <div>
+                <b>${esc(r.name)}</b>
+                <div class="sub">LVL ${r.level} ${r.username ? '· @'+esc(r.username) : ''}</div>
+              </div>
+            </div>
+            <div style="font-weight:800;color:var(--accent);font-size:13px;">${Number(r.score).toLocaleString()} ${unit}</div>
+          </div>
+        `).join("") : `<div class="sub">No data yet for this period.</div>`;
+      } catch (e) { box.innerHTML = `<div class="sub">${esc(e.message)}</div>`; }
+    }
+
+    /* OPTIMISTIC ACTIONS + HAPTICS */
+    async function savePrefs(patch) {
+      haptic("light");
+      const prev = { ...(STATE.card_prefs || {}) };
+      STATE.card_prefs = { ...prev, ...patch };
+      renderAll();
+      try {
+        const r = await api("/card-prefs", "POST", patch);
+        STATE.card_prefs = r.card_prefs;
+        renderAll();
+        haptic("success");
+        toast("Card style updated!");
+      } catch (e) {
+        STATE.card_prefs = prev;
+        renderAll();
+        haptic("error");
+        toast(e.message);
+      }
+    }
+
+    async function toggleLock(lockType, locked) {
+      haptic("light");
+      const prev = [...(STATE.admin.locks || [])];
+      const set = new Set(prev);
+      locked ? set.add(lockType) : set.delete(lockType);
+      STATE.admin.locks = Array.from(set);
+      renderAdmin();
+      try {
+        const r = await api("/admin/locks", "POST", { chat_id: ACTIVE_CHAT, lock_type: lockType, locked });
+        STATE.admin.locks = r.locks;
+        renderAdmin();
+        toast(`${locked ? 'Locked' : 'Unlocked'} ${lockType}`);
+      } catch (e) { STATE.admin.locks = prev; renderAdmin(); haptic("error"); toast(e.message); }
+    }
+
+    async function clearLocks() {
+      haptic("medium");
+      try {
+        const r = await api("/admin/locks", "POST", { chat_id: ACTIVE_CHAT, clear_all: true });
+        STATE.admin.locks = r.locks;
+        renderAdmin();
+        haptic("success");
+        toast("All locks cleared.");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function toggleCmd(cmd, disabled) {
+      haptic("light");
+      const prev = [...(STATE.admin.disabled_cmds || [])];
+      const set = new Set(prev);
+      disabled ? set.add(cmd) : set.delete(cmd);
+      STATE.admin.disabled_cmds = Array.from(set);
+      renderAdmin();
+      try {
+        const r = await api("/admin/commands", "POST", { chat_id: ACTIVE_CHAT, cmd_name: cmd, disabled });
+        STATE.admin.disabled_cmds = r.disabled_cmds;
+        renderAdmin();
+        toast(`/${cmd} ${disabled ? 'disabled' : 'enabled'}`);
+      } catch (e) { STATE.admin.disabled_cmds = prev; renderAdmin(); haptic("error"); toast(e.message); }
+    }
+
+    async function toggleSetting(key, val) {
+      haptic("light");
+      const prev = { ...(STATE.admin.settings || {}) };
+      STATE.admin.settings = { ...prev, [key]: val };
+      renderAdmin();
+      try {
+        const r = await api("/admin/settings", "POST", { chat_id: ACTIVE_CHAT, updates: { [key]: val } });
+        STATE.admin.settings = r.settings;
+        renderAdmin();
+      } catch (e) { STATE.admin.settings = prev; renderAdmin(); haptic("error"); toast(e.message); }
+    }
+
+    async function saveWelcomeText() {
+      haptic("light");
+      try {
+        const txt = document.getElementById("welcomeTxt").value;
+        const r = await api("/admin/settings", "POST", { chat_id: ACTIVE_CHAT, updates: { welcome_text: txt, welcome_enabled: true } });
+        STATE.admin.settings = r.settings;
+        renderAdmin();
+        haptic("success");
+        toast("Welcome saved!");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function syncAutoTags() {
+      haptic("medium");
+      try {
+        toast("Syncing Framed / Sleek tags...");
+        const r = await api("/admin/sync-tags", "POST", { chat_id: ACTIVE_CHAT });
+        haptic("success");
+        toast(`Updated ${r.updated} member tag(s)!`);
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function addReaction() {
+      const w = document.getElementById("reactWord").value.trim();
+      const em = document.getElementById("reactEmoji").value.trim();
+      const rep = document.getElementById("reactReply").value.trim();
+      if (!w) return toast("Enter a trigger word.");
+      haptic("light");
+      try {
+        const r = await api("/admin/reactions", "POST", { chat_id: ACTIVE_CHAT, action: "upsert", trigger_word: w, react_emoji: em || null, reply_text: rep || null });
+        STATE.admin.reactions = r.reactions;
+        document.getElementById("reactWord").value = "";
+        document.getElementById("reactEmoji").value = "";
+        document.getElementById("reactReply").value = "";
+        renderAdmin();
+        haptic("success");
+        toast(`Saved trigger '${w}'`);
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function delReactionIdx(idx) {
+      const item = STATE.admin.reactions[idx];
+      if (!item) return;
+      haptic("light");
+      try {
+        const r = await api("/admin/reactions", "POST", { chat_id: ACTIVE_CHAT, action: "delete", trigger_word: item.trigger_word });
+        STATE.admin.reactions = r.reactions;
+        renderAdmin();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function setBlMode(mode) {
+      haptic("select");
+      try {
+        const r = await api("/admin/blacklist", "POST", { chat_id: ACTIVE_CHAT, action: "mode", mode });
+        STATE.admin.settings = r.settings;
+        renderAdmin();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function addBlacklist() {
+      const inp = document.getElementById("blWordInp");
+      if (!inp.value.trim()) return;
+      haptic("light");
+      try {
+        const r = await api("/admin/blacklist", "POST", { chat_id: ACTIVE_CHAT, action: "add", word: inp.value });
+        STATE.admin.blacklist = r.blacklist;
+        inp.value = "";
+        renderAdmin();
+        haptic("success");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function rmBlacklistIdx(idx) {
+      const w = STATE.admin.blacklist[idx];
+      if (!w) return;
+      haptic("light");
+      try {
+        const r = await api("/admin/blacklist", "POST", { chat_id: ACTIVE_CHAT, action: "remove", word: w });
+        STATE.admin.blacklist = r.blacklist;
+        renderAdmin();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function deleteQuote(id) {
+      haptic("light");
+      try {
+        const r = await api("/admin/quotes/delete", "POST", { chat_id: ACTIVE_CHAT, quote_id: id });
+        STATE.chronicle.quotes = r.quotes;
+        renderChronicle();
+        toast("Quote deleted.");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    /* MEMBER ACTION DRAWER & OWNER RIGHTS */
+    async function openDrawerById(uid) {
+      const u = MEMBER_REGISTRY.get(Number(uid));
+      if (!u) return;
+      haptic("light");
+      DRAWER_USER = u;
+      document.getElementById("drName").textContent = u.name || "Member";
+      document.getElementById("drMeta").textContent = `${u.username ? '@'+u.username+' · ' : ''}ID ${u.user_id}`;
+      document.getElementById("drTagInp").value = u.manual_tag || "";
+      document.getElementById("drawerBackdrop").classList.add("open");
+      document.getElementById("appShell").classList.add("drawer-open");
+
+      const box = document.getElementById("ownerRightsBox");
+      if (STATE && STATE.role === "owner") {
+        box.classList.remove("hidden");
+        document.getElementById("drRightsGrid").innerHTML = `<div class="skel-row" style="grid-column:span 2;height:38px;"></div>`;
+        try {
+          DR_RIGHTS = await api(`/admin/member-rights?chat_id=${ACTIVE_CHAT}&user_id=${u.user_id}`);
+          renderDrawerRights();
+        } catch (e) {
+          document.getElementById("drRightsGrid").innerHTML = `<div class="sub">${esc(e.message)}</div>`;
+        }
+      } else {
+        box.classList.add("hidden");
+      }
+    }
+
+    function renderDrawerRights() {
+      if (!DR_RIGHTS) return;
+      const saBtn = document.getElementById("drSentinelAdminBtn");
+      saBtn.textContent = DR_RIGHTS.sentinel_admin ? "APPROVED" : "OFF";
+      saBtn.className = "btn " + (DR_RIGHTS.sentinel_admin ? "on" : "");
+      document.getElementById("drRightsGrid").innerHTML = RIGHT_LABELS.map(([k, iconName, lbl]) => {
+        const on = !!(DR_RIGHTS.rights && DR_RIGHTS.rights[k]);
+        return `<button class="btn ${on ? 'on' : ''}" onclick="flipRight('${k}')">${ic(iconName, 14)} ${lbl}</button>`;
+      }).join("");
+    }
+
+    function flipRight(k) {
+      if (!DR_RIGHTS || !DR_RIGHTS.rights) return;
+      haptic("select");
+      DR_RIGHTS.rights[k] = !DR_RIGHTS.rights[k];
+      renderDrawerRights();
+    }
+
+    async function toggleSentinelAdmin() {
+      if (!DRAWER_USER || !DR_RIGHTS) return;
+      haptic("light");
+      const next = !DR_RIGHTS.sentinel_admin;
+      try {
+        await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, sentinel_admin: next
+        });
+        DR_RIGHTS.sentinel_admin = next;
+        renderDrawerRights();
+        haptic("success");
+        toast(next ? "Approved as Sentinel Admin!" : "Removed Sentinel Admin.");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function saveMemberRights() {
+      if (!DRAWER_USER || !DR_RIGHTS) return;
+      haptic("medium");
+      try {
+        const r = await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, rights: DR_RIGHTS.rights
+        });
+        haptic("success");
+        toast(r.message || "Rights updated!");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function demoteMember() {
+      if (!DRAWER_USER) return;
+      haptic("medium");
+      try {
+        const r = await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, sentinel_admin: false, demote: true
+        });
+        haptic("success");
+        toast(r.message || "Demoted!");
+        closeDrawer();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    function closeDrawer() {
+      document.getElementById("drawerBackdrop").classList.remove("open");
+      document.getElementById("appShell").classList.remove("drawer-open");
+    }
+
+    async function runMemberAction(action) {
+      if (!DRAWER_USER) return;
+      haptic("medium");
+      try {
+        const tag = document.getElementById("drTagInp").value.trim();
+        const r = await api("/admin/member-action", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, action, tag
+        });
+        haptic("success");
+        toast(r.message || "Done!");
+        closeDrawer();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    /* ONE UI FLOATING QUICK SEARCH */
+    function runQuickSearch(raw) {
+      const q = raw.trim().toLowerCase();
+      const pop = document.getElementById("searchPop");
+      document.getElementById("clearSearchBtn").classList.toggle("hidden", !q);
+      if (!q || !STATE || !STATE.admin) { pop.classList.remove("open"); return; }
+
+      const items = [];
+      const qClean = q.replace(/^@/, "");
+      MEMBER_REGISTRY.forEach(m => {
+        if ((m.name || "").toLowerCase().includes(qClean) || (m.username || "").toLowerCase().includes(qClean)) {
+          items.push({ icon: "user", label: m.name, sub: m.username ? `@${m.username}` : `ID ${m.user_id}`, fn: () => openDrawerById(m.user_id) });
+        }
+      });
+      (STATE.admin.lock_catalog || []).forEach(l => {
+        if (l.id.includes(q) || l.label.toLowerCase().includes(q)) {
+          const on = STATE.admin.locks.includes(l.id);
+          items.push({ icon: on ? "lock" : "unlock", label: `Lock: ${stripEmoji(l.label)}`, sub: on ? "Tap to unlock" : "Tap to lock", fn: () => toggleLock(l.id, !on) });
+        }
+      });
+      [...STATE.admin.member_cmds, ...STATE.admin.admin_cmds].forEach(c => {
+        if (c.id.includes(q.replace(/^\//, "")) || c.label.toLowerCase().includes(q)) {
+          const off = STATE.admin.disabled_cmds.includes(c.id);
+          items.push({ icon: off ? "dotOff" : "dotOn", label: `/${c.id}`, sub: off ? "Tap to enable" : "Tap to disable", fn: () => toggleCmd(c.id, !off) });
+        }
+      });
+      (STATE.admin.reactions || []).forEach(r => {
+        if (r.trigger_word.includes(q)) {
+          items.push({ icon: "bolt", label: `Trigger: ${r.trigger_word}`, sub: "Open Word Reactions", fn: () => { switchView("studio"); showStudioTab("reacts"); } });
+        }
+      });
+
+      window._searchFns = items.slice(0, 8).map(x => x.fn);
+      pop.innerHTML = items.length ? items.slice(0, 8).map((it, idx) => `
+        <div class="list-row" style="margin-bottom:5px;" onclick="window._searchFns[${idx}]();clearQuickSearch();">
+          <div class="row" style="gap:9px;">
+            <span style="color:var(--accent);">${ic(it.icon, 15)}</span>
+            <div><b>${esc(it.label)}</b><div class="sub">${esc(it.sub)}</div></div>
+          </div>
+          <span style="color:var(--accent);font-size:12px;">Go ›</span>
+        </div>
+      `).join("") : `<div class="sub" style="padding:8px;">No matching member, lock, or command.</div>`;
+      pop.classList.add("open");
+    }
+
+    function clearQuickSearch() {
+      document.getElementById("quickSearchInp").value = "";
+      document.getElementById("clearSearchBtn").classList.add("hidden");
+      document.getElementById("searchPop").classList.remove("open");
+    }
+
+    /* TELEGRAM DESKTOP RESULT.JSON PARSER */
+    function handleJsonUpload(ev) {
+      const file = ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(reader.result);
+          const msgs = Array.isArray(data.messages) ? data.messages : [];
+          const byUser = new Map();
+          const msgAuthor = new Map();
+          const duoMap = new Map();
+          const dayTotals = new Map();
+
+          for (const m of msgs) {
+            if (m.type !== "message" || !m.from_id) continue;
+            const fid = String(m.from_id);
+            if (!fid.startsWith("user")) continue;
+            const uid = Number(fid.replace("user", ""));
+            if (!uid) continue;
+            const name = m.from || `User ${uid}`;
+            msgAuthor.set(m.id, { uid, name });
+
+            const ts = m.date_unixtime ? Number(m.date_unixtime) * 1000 : Date.parse(m.date);
+            if (!Number.isFinite(ts)) continue;
+            const ist = new Date(ts + 19800000);
+            const dStr = ist.toISOString().slice(0, 10);
+            dayTotals.set(dStr, (dayTotals.get(dStr) || 0) + 1);
+
+            let rec = byUser.get(uid);
+            if (!rec) { rec = { user_id: uid, name, messages: 0, days: new Set() }; byUser.set(uid, rec); }
+            rec.messages++;
+            rec.name = name;
+            rec.days.add(dStr);
+
+            if (m.reply_to_message_id && msgAuthor.has(m.reply_to_message_id)) {
+              const target = msgAuthor.get(m.reply_to_message_id);
+              if (target.uid !== uid) {
+                const dk = `${uid}:${target.uid}`;
+                const prev = duoMap.get(dk) || { user_id: uid, target_id: target.uid, target_name: target.name, count: 0 };
+                prev.count++;
+                duoMap.set(dk, prev);
+              }
+            }
+          }
+
+          let busiestDay = { date: "", count: 0 };
+          dayTotals.forEach((cnt, d) => { if (cnt > busiestDay.count) busiestDay = { date: d, count: cnt }; });
+
+          const members = [];
+          byUser.forEach(r => {
+            const sorted = Array.from(r.days).sort();
+            let best = 0, cur = 0, prevMs = 0;
+            for (const ds of sorted) {
+              const ms = Date.parse(ds + "T00:00:00Z");
+              cur = (prevMs && (ms - prevMs) === 86400000) ? cur + 1 : 1;
+              if (cur > best) best = cur;
+              prevMs = ms;
+            }
+            members.push({
+              user_id: r.user_id, name: r.name, messages: r.messages,
+              current_streak: cur, longest_streak: best, last_date: sorted[sorted.length - 1] || ""
+            });
+          });
+
+          const duos = Array.from(duoMap.values()).sort((a, b) => b.count - a.count).slice(0, 1500);
+          PARSED_IMPORT = { members, busiest_day: busiestDay, duos };
+          document.getElementById("importSummary").textContent =
+            `Parsed ${members.length.toLocaleString()} members across ${msgs.length.toLocaleString()} messages. Busiest day: ${busiestDay.date || '—'} (${busiestDay.count} msgs).`;
+          document.getElementById("importPreview").classList.remove("hidden");
+          haptic("success");
+        } catch (err) {
+          haptic("error");
+          toast("Invalid Telegram result.json file.");
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    async function commitImport() {
+      if (!PARSED_IMPORT) return;
+      haptic("medium");
+      try {
+        toast("Importing history...");
+        const r = await api("/admin/import-history", "POST", { chat_id: ACTIVE_CHAT, ...PARSED_IMPORT });
+        haptic("success");
+        toast(`Imported ${r.imported} members!`);
+        PARSED_IMPORT = null;
+        document.getElementById("importPreview").classList.add("hidden");
+        loadBootstrap(ACTIVE_CHAT);
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    /* NAVIGATION & BOOT */
+    function switchView(v) {
+      haptic("select");
+      document.querySelectorAll(".view").forEach(el => el.classList.add("hidden"));
+      const target = document.getElementById("view-" + v);
+      target.classList.remove("hidden");
+      target.style.animation = "none";
+      void target.offsetWidth;
+      target.style.animation = "";
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.v === v));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function showStudioTab(tab) {
+      haptic("select");
+      ["locks","cmds","greet","reacts","bl","import"].forEach(k => document.getElementById("st-" + k).classList.add("hidden"));
+      const el = document.getElementById("st-" + tab);
+      el.classList.remove("hidden");
+      el.style.animation = "none";
+      void el.offsetWidth;
+      el.style.animation = "";
+      document.querySelectorAll("#studioTabs .tab-chip").forEach(b => b.classList.toggle("active", b.dataset.st === tab));
+    }
+
+    upgradeStaticIcons();
+    loadBootstrap();
+  </script>
+</body>
+</html>
