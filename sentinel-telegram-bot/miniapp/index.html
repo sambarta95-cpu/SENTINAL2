@@ -1412,6 +1412,9 @@
             <h3 class="section-title">Group Welcome Message</h3>
             <textarea class="inp" id="welcomeTxt" rows="3" placeholder="Welcome to {chat}, {mention}!"></textarea>
             <button class="btn primary" style="width:100%;margin-top:8px;" onclick="saveWelcomeText()">Save Welcome Text</button>
+            <h3 class="section-title" style="margin-top:15px;">Group Goodbye Message</h3>
+            <textarea class="inp" id="goodbyeTxt" rows="3" placeholder="Goodbye {mention}!"></textarea>
+            <button class="btn primary" style="width:100%;margin-top:8px;" onclick="saveGoodbyeText()">Save Goodbye Text</button>
           </div>
 
           <!-- SUB: WORD REACTIONS (EXISTING) -->
@@ -2101,6 +2104,8 @@
         </div>
       `).join("");
       document.getElementById("welcomeTxt").value = st.welcome_text || "";
+      const gbCh = (STUDIO_EXT.changes || []).find(x => x.cmd_name === "goodbye");
+      document.getElementById("goodbyeTxt").value = st.goodbye_text || (gbCh && gbCh.message_html) || "";
 
       document.getElementById("reactList").innerHTML = (a.reactions || []).length ? a.reactions.map((r, idx) => `
         <div class="list-row">
@@ -2246,6 +2251,7 @@
       ACTIVE_STUDIO_SUB = sub;
       document.getElementById("studioHub").classList.add("hidden");
       document.getElementById("studioSubWrap").classList.remove("hidden");
+      document.getElementById("floatingSearchWrap").classList.add("hidden");
       document.querySelectorAll(".studio-sub").forEach(el => el.classList.add("hidden"));
       const target = document.getElementById("st-" + sub);
       if (target) target.classList.remove("hidden");
@@ -2263,6 +2269,9 @@
       ACTIVE_STUDIO_SUB = null;
       document.getElementById("studioSubWrap").classList.add("hidden");
       document.getElementById("studioHub").classList.remove("hidden");
+      if (STATE && (STATE.role === "owner" || STATE.role === "admin") && STATE.admin) {
+        document.getElementById("floatingSearchWrap").classList.remove("hidden");
+      }
       renderStudioHubBadges();
     }
 
@@ -2388,7 +2397,11 @@
       `).join("");
 
       const cur = getActiveChangeObj();
-      document.getElementById("chActiveTitle").textContent = "/" + cur.cmd_name;
+      const titleEl = document.getElementById("chActiveTitle");
+      titleEl.textContent = "/" + cur.cmd_name;
+      if (titleEl.nextElementSibling) {
+        titleEl.nextElementSibling.textContent = cur.label || "Attach custom text & colored buttons beneath reply";
+      }
       document.getElementById("sw-ch-en").classList.toggle("on", cur.enabled !== false);
       document.getElementById("chMsgInp").value = cur.message_html || "";
       renderColorPicker("ch");
@@ -2696,6 +2709,21 @@
         renderAdmin();
         haptic("success");
         toast("Welcome saved!");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function saveGoodbyeText() {
+      haptic("light");
+      try {
+        const txt = document.getElementById("goodbyeTxt").value;
+        await api("/admin/settings", "POST", { chat_id: ACTIVE_CHAT, updates: { goodbye_text: txt, goodbye_enabled: true } }).catch(() => {});
+        const r = await api("/studio/changes", "POST", { chat_id: ACTIVE_CHAT, cmd_name: "goodbye", message_html: txt, enabled: true });
+        STUDIO_EXT.changes = r.changes;
+        STATE.admin.settings.goodbye_enabled = true;
+        STATE.admin.settings.goodbye_text = txt;
+        renderAdmin();
+        haptic("success");
+        toast("Goodbye message saved!");
       } catch (e) { haptic("error"); toast(e.message); }
     }
 
