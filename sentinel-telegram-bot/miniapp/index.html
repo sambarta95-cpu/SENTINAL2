@@ -1553,3 +1553,1514 @@
       </div>
     </div>
   </div>
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      try { if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (_) {}
+      try { if (tg.setHeaderColor) tg.setHeaderColor("#070612"); } catch (_) {}
+      try { if (tg.setBackgroundColor) tg.setBackgroundColor("#070612"); } catch (_) {}
+    }
+
+    function haptic(type = "light") {
+      if (!tg || !tg.HapticFeedback) return;
+      try {
+        if (type === "select") tg.HapticFeedback.selectionChanged();
+        else if (type === "success" || type === "error" || type === "warning") tg.HapticFeedback.notificationOccurred(type);
+        else tg.HapticFeedback.impactOccurred(type);
+      } catch (_) {}
+    }
+
+    /* =========================================
+       MONOCHROME OUTLINE SVG ICON ENGINE
+       ========================================= */
+    const SVG_PATHS = {
+      card: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 10h4"/><path d="M7 14h8"/>',
+      trophy: '<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4v2a3 3 0 0 0 3 3"/><path d="M17 6h3v2a3 3 0 0 1-3 3"/>',
+      scroll: '<path d="M8 3h10a2 2 0 0 1 2 2v13a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2h2z"/><path d="M9 8h6"/><path d="M9 12h6"/><path d="M9 16h4"/>',
+      sliders: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/><circle cx="9" cy="6" r="2" fill="#0f0d20"/><circle cx="15" cy="12" r="2" fill="#0f0d20"/><circle cx="10" cy="18" r="2" fill="#0f0d20"/>',
+      activity: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+      send: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>',
+      palette: '<circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1" fill="currentColor"/><circle cx="15" cy="10" r="1" fill="currentColor"/><circle cx="12" cy="15" r="1" fill="currentColor"/>',
+      log: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>',
+      lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+      unlock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>',
+      cmd: '<path d="M4 17l6-5-6-5"/><path d="M12 19h8"/>',
+      greet: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M16 11h6"/>',
+      bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>',
+      ban: '<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>',
+      upload: '<path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+      search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+      mute: '<path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M22 9l-6 6"/><path d="M16 9l6 6"/>',
+      warn: '<path d="M10.3 3.8L2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><circle cx="12" cy="16.5" r=".7" fill="currentColor"/>',
+      check: '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.3 2.3 4.7-5.3"/>',
+      checkPlain: '<path d="M5 13l4 4L19 7"/>',
+      crown: '<path d="M3 18h18l-1.5-10-4.5 4-3-6-3 6-4.5-4L3 18z"/>',
+      trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/>',
+      pin: '<path d="M12 17v5"/><path d="M8 4h8l-1 6 3 3H6l3-3-1-6z"/>',
+      userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M16 11h6"/>',
+      mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
+      tag: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V4h9l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="8.5" r="1.2" fill="currentColor"/>',
+      circle: '<circle cx="12" cy="12" r="8"/>',
+      square: '<rect x="4" y="4" width="16" height="16" rx="4"/>',
+      users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+      spark: '<path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z"/>',
+      user: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>',
+      dotOn: '<circle cx="12" cy="12" r="5" fill="#34e0a2" stroke="none"/>',
+      dotOff: '<circle cx="12" cy="12" r="5" fill="#fb6280" stroke="none"/>',
+      x: '<path d="M18 6L6 18"/><path d="M6 6l12 12"/>',
+      chevDown: '<path d="M6 9l6 6 6-6"/>',
+      chevLeft: '<path d="M15 18l-6-6 6-6"/>',
+      link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+      msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    };
+
+    function ic(name, size = 15) {
+      const p = SVG_PATHS[name] || SVG_PATHS.spark;
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-2px;flex-shrink:0;">${p}</svg>`;
+    }
+
+    function hydrateStaticIcons() {
+      const navMap = { card: "card", boards: "trophy", chronicle: "scroll", studio: "sliders", activity: "activity" };
+      document.querySelectorAll(".nav-btn").forEach(btn => {
+        const span = btn.querySelector(".ic");
+        if (span && navMap[btn.dataset.v]) span.innerHTML = ic(navMap[btn.dataset.v], 18);
+      });
+
+      document.querySelectorAll("[data-bic]").forEach(el => {
+        el.innerHTML = ic(el.dataset.bic, 18);
+      });
+
+      const pulseM = document.querySelector(".pulse-metrics");
+      if (pulseM) {
+        pulseM.innerHTML = `
+          <span style="display:inline-flex;align-items:center;gap:5px;">${ic("bolt", 14)}<b id="pulseVel">0.0</b>/m</span>
+          <span style="display:inline-flex;align-items:center;gap:5px;">${ic("users", 14)}<b id="pulseAct">0</b> active</span>
+        `;
+      }
+
+      const setHtml = (id, htmlStr) => { const el = document.getElementById(id); if (el) el.innerHTML = htmlStr; };
+      setHtml("chatPickerChev", ic("chevDown", 14));
+      setHtml("searchIconSlot", ic("search", 15));
+      setHtml("clearSearchBtn", ic("x", 14));
+      setHtml("studioBackBtn", `${ic("chevLeft", 14)} Studio`);
+      setHtml("shapeCircle", `${ic("circle", 14)} Circle`);
+      setHtml("shapeRounded", `${ic("square", 14)} Rounded`);
+      setHtml("unlockAllBtn", `${ic("unlock", 14)} Unlock Everything`);
+      setHtml("syncTagsBtn", `${ic("tag", 14)} Sync Framed / Sleek Auto-Tags Now`);
+      setHtml("dzIcon", ic("upload", 24));
+      setHtml("impCommitBtn", `${ic("upload", 14)} Import into Sentinel DB`);
+      setHtml("chatSheetCloseBtn", ic("x", 14));
+      setHtml("drCloseBtn", ic("x", 14));
+      setHtml("drMuteBtn", `${ic("mute", 15)} Mute 1h`);
+      setHtml("drWarnBtn", `${ic("warn", 15)} Warn`);
+      setHtml("drApproveBtn", `${ic("check", 15)} Approve`);
+      setHtml("drBanBtn", `${ic("ban", 15)} Ban`);
+      setHtml("ownerTitleSlot", `<span style="display:inline-flex;align-items:center;gap:6px;">${ic("crown", 13)} Owner: Admin &amp; Custom Rights</span>`);
+    }
+
+    /* =========================================
+       APP STATE & HELPERS
+       ========================================= */
+    let STATE = null;
+    let ACTIVE_CHAT = null;
+    let DRAWER_USER = null;
+    let PARSED_IMPORT = null;
+    let BOARD_ROWS = [];
+    let DR_RIGHTS = null;
+    let ACTIVE_VIEW = "card";
+    let ACTIVE_STUDIO_SUB = null;
+
+    let STUDIO_EXT = {
+      dm_greeter: { enabled_join_request: false, enabled_join: false, auto_approve: false, message_html: "", buttons: [] },
+      log_group: { enabled: false, log_chat_id: null, log_chat_title: "", topic_id: null, filters: { moderation: true, commands: true, joins: true, settings: true } },
+      candidate_log_chats: [],
+      changes: [],
+    };
+    let ACTIVE_CHANGE_CMD = "welcome";
+    let BUILDER_COLOR = { dm: "primary", ch: "primary" };
+
+    const MEMBER_REGISTRY = new Map();
+    const SPLASH_START = performance.now();
+    let SPLASH_DISMISSED = false;
+
+    const STUDIO_META = {
+      dm: ["DM Greeter", "Auto-DM join requests & joins with rich buttons"],
+      changes: ["Custom Buttons (/changes)", "Customize command messages, links & button colors"],
+      logs: ["Secondary Log Group", "Auto-forward bot logs to a secondary chat"],
+      locks: ["Content Locks", "Block links, stickers, media & forwards"],
+      cmds: ["Command Switches", "Enable or disable member & admin commands"],
+      greet: ["Greetings & Auto-Tags", "Group welcome, clean notices & tag sync"],
+      reacts: ["Word Reactions", "Auto-react and reply to trigger words"],
+      bl: ["Blacklist", "Blocked words & automatic punishments"],
+      import: ["Chat History Importer", "Seed ranks & streaks from result.json"],
+    };
+
+    const COLOR_SWATCHES = [
+      ["primary", "Blue", "#6c72ff"],
+      ["success", "Green", "#2ea877"],
+      ["danger", "Red", "#c63e37"],
+      ["default", "Dark", "#4a4864"],
+    ];
+
+    const RIGHT_LABELS = [
+      ["can_delete_messages", "trash", "Delete Msgs"],
+      ["can_restrict_members", "ban", "Ban / Mute"],
+      ["can_pin_messages", "pin", "Pin Msgs"],
+      ["can_invite_users", "userPlus", "Invite Users"],
+      ["can_manage_video_chats", "mic", "Video Chats"],
+      ["can_manage_tags", "tag", "Manage Tags"],
+    ];
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function stripEmoji(s) {
+      return String(s ?? "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, "").trim() || String(s ?? "");
+    }
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(window._tTimer);
+      window._tTimer = setTimeout(() => { el.classList.remove("show"); }, 2400);
+    }
+
+    function dismissSplash() {
+      if (SPLASH_DISMISSED) return;
+      SPLASH_DISMISSED = true;
+      const elapsed = performance.now() - SPLASH_START;
+      const wait = Math.max(0, 1200 - elapsed);
+      setTimeout(() => {
+        haptic("light");
+        const sp = document.getElementById("splashScreen");
+        if (sp) {
+          sp.classList.add("exit");
+          setTimeout(() => sp.remove(), 680);
+        }
+      }, wait);
+    }
+
+    async function api(path, method = "GET", body = null) {
+      const headers = { "X-Telegram-Init-Data": tg ? (tg.initData || "") : "" };
+      if (body) headers["Content-Type"] = "application/json";
+      const res = await fetch("/api/miniapp" + path, { method, headers, body: body ? JSON.stringify(body) : null });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Request failed");
+      return data;
+    }
+
+    function applyAmbientTheme(tplId) {
+      if (!STATE || !STATE.templates) return;
+      const t = STATE.templates.find(x => x.id === tplId) || STATE.templates[0];
+      if (!t) return;
+      const r = document.documentElement.style;
+      r.setProperty("--accent", t.accent);
+      r.setProperty("--accent2", t.accent2);
+      r.setProperty("--glow", t.glow);
+      r.setProperty("--bg-top", t.bg_top);
+      r.setProperty("--bg-bot", t.bg_bot);
+      if (tg && tg.setHeaderColor) { try { tg.setHeaderColor(t.bg_top || "#070612"); } catch (_) {} }
+    }
+
+    /* Scroll-Reactive Seamless Header */
+    window.addEventListener("scroll", () => {
+      const hdr = document.getElementById("appHeader");
+      if (hdr) hdr.classList.toggle("scrolled", window.scrollY > 8);
+    }, { passive: true });
+
+    /* Sliding Liquid-Glass Bottom Dock Pill */
+    function moveDockPill() {
+      const dock = document.getElementById("bottomDock");
+      const pill = document.getElementById("dockPill");
+      const active = dock ? dock.querySelector(".nav-btn.active:not(.hidden)") : null;
+      if (!pill || !active) return;
+      pill.style.width = active.offsetWidth + "px";
+      pill.style.transform = `translateX(${active.offsetLeft - 5}px)`;
+    }
+    window.addEventListener("resize", moveDockPill);
+
+    /* =========================================
+       WALLET-STYLE 3D PHONE-TILT & SPRING PHYSICS
+       ========================================= */
+    (function initWalletPhysics() {
+      const card = document.getElementById("cardPreview");
+      const sheen = document.getElementById("holoSheen");
+      if (!card || !sheen) return;
+
+      let targetX = 0, targetY = 0;
+      let curX = 0, curY = 0;
+      let baseBeta = null, baseGamma = null;
+      let baseAx = null, baseAy = null;
+      let pointerActive = false;
+      let hasNativeSensor = false;
+
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+      function tick() {
+        if (!pointerActive) {
+          if (tg && tg.DeviceOrientation && tg.DeviceOrientation.isStarted) {
+            const b = tg.DeviceOrientation.beta;
+            const g = tg.DeviceOrientation.gamma;
+            if (typeof b === "number" && typeof g === "number" && (b !== 0 || g !== 0)) {
+              hasNativeSensor = true;
+              const bDeg = b * (180 / Math.PI);
+              const gDeg = g * (180 / Math.PI);
+              if (baseBeta === null) { baseBeta = bDeg; baseGamma = gDeg; }
+              baseBeta += (bDeg - baseBeta) * 0.008;
+              baseGamma += (gDeg - baseGamma) * 0.008;
+              targetX = clamp((baseBeta - bDeg) * 0.85, -16, 16);
+              targetY = clamp((gDeg - baseGamma) * 0.9, -18, 18);
+            }
+          }
+          if (!hasNativeSensor && tg && tg.Accelerometer && tg.Accelerometer.isStarted) {
+            const ax = tg.Accelerometer.x;
+            const ay = tg.Accelerometer.y;
+            if (typeof ax === "number" && typeof ay === "number" && (ax !== 0 || ay !== 0)) {
+              if (baseAx === null) { baseAx = ax; baseAy = ay; }
+              baseAx += (ax - baseAx) * 0.008;
+              baseAy += (ay - baseAy) * 0.008;
+              targetY = clamp((ax - baseAx) * 4.2, -18, 18);
+              targetX = clamp((ay - baseAy) * 3.8, -16, 16);
+            }
+          }
+        }
+        curX += (targetX - curX) * 0.14;
+        curY += (targetY - curY) * 0.14;
+        card.style.transform = `rotateX(${curX.toFixed(2)}deg) rotateY(${curY.toFixed(2)}deg)`;
+        sheen.style.transform = `translate3d(${(-curY * 2.8).toFixed(1)}%, ${(curX * 2.5).toFixed(1)}%, 0)`;
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+
+      try { if (tg && tg.DeviceOrientation && tg.DeviceOrientation.start) tg.DeviceOrientation.start({ refresh_rate: 60, need_absolute: false }); } catch (_) {}
+      try { if (tg && tg.Accelerometer && tg.Accelerometer.start) tg.Accelerometer.start({ refresh_rate: 60 }); } catch (_) {}
+
+      function bindWebOrientation() {
+        window.addEventListener("deviceorientation", e => {
+          if (pointerActive || hasNativeSensor || e.beta === null || e.gamma === null) return;
+          if (baseBeta === null) { baseBeta = e.beta; baseGamma = e.gamma; }
+          baseBeta += (e.beta - baseBeta) * 0.008;
+          baseGamma += (e.gamma - baseGamma) * 0.008;
+          targetX = clamp((baseBeta - e.beta) * 0.85, -16, 16);
+          targetY = clamp((e.gamma - baseGamma) * 0.9, -18, 18);
+        }, { passive: true });
+      }
+      bindWebOrientation();
+
+      let permReq = false;
+      function requestIosMotion() {
+        if (permReq) return;
+        permReq = true;
+        if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+          DeviceOrientationEvent.requestPermission().then(s => { if (s === "granted") bindWebOrientation(); }).catch(() => {});
+        }
+      }
+
+      function onPointer(cx, cy) {
+        pointerActive = true;
+        const rect = card.getBoundingClientRect();
+        const px = (cx - rect.left) / rect.width;
+        const py = (cy - rect.top) / rect.height;
+        targetX = clamp((0.5 - py) * 24, -16, 16);
+        targetY = clamp((px - 0.5) * 26, -18, 18);
+      }
+      function endPointer() {
+        pointerActive = false;
+        targetX = 0; targetY = 0;
+        baseBeta = null; baseGamma = null; baseAx = null; baseAy = null;
+      }
+
+      card.addEventListener("click", requestIosMotion);
+      card.addEventListener("mousemove", e => onPointer(e.clientX, e.clientY));
+      card.addEventListener("mouseleave", endPointer);
+      card.addEventListener("touchstart", e => { requestIosMotion(); if (e.touches[0]) onPointer(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+      card.addEventListener("touchmove", e => { if (e.touches[0]) onPointer(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+      card.addEventListener("touchend", endPointer);
+    })();
+
+    /* =========================================
+       BOOTSTRAP & CORE RENDERERS
+       ========================================= */
+    async function loadBootstrap(chatId = null) {
+      try {
+        const q = chatId ? `?chat_id=${chatId}` : "";
+        STATE = await api("/bootstrap" + q);
+        ACTIVE_CHAT = STATE.active_chat_id;
+        renderAll();
+        if (ACTIVE_CHAT) {
+          loadBoard("all");
+          if (STATE.role === "owner" || STATE.role === "admin") loadStudioExt();
+        }
+      } catch (e) {
+        toast(e.message);
+      } finally {
+        dismissSplash();
+        requestAnimationFrame(moveDockPill);
+      }
+    }
+
+    async function loadStudioExt() {
+      if (!ACTIVE_CHAT) return;
+      try {
+        const data = await api(`/studio/overview?chat_id=${ACTIVE_CHAT}`);
+        STUDIO_EXT = data;
+        if (STUDIO_EXT.changes && STUDIO_EXT.changes.length) {
+          if (!STUDIO_EXT.changes.some(x => x.cmd_name === ACTIVE_CHANGE_CMD)) {
+            ACTIVE_CHANGE_CMD = STUDIO_EXT.changes[0].cmd_name;
+          }
+        }
+        renderStudioHubBadges();
+        renderDmBuilder();
+        renderChangesBuilder();
+        renderLogGroupUI();
+      } catch (_) {}
+    }
+
+    function renderAll() {
+      const isAdmin = STATE.role === "owner" || STATE.role === "admin";
+      const pill = document.getElementById("rolePill");
+      pill.textContent = STATE.role.toUpperCase();
+      pill.className = "role-pill" + (STATE.role === "owner" ? " owner" : "");
+
+      document.querySelectorAll(".admin-only").forEach(el => el.classList.toggle("hidden", !isAdmin));
+      document.getElementById("pulseStrip").classList.toggle("hidden", !isAdmin || !STATE.admin);
+      document.getElementById("floatingSearchWrap").classList.toggle("hidden", !isAdmin || !STATE.admin);
+
+      const chats = STATE.chats || [];
+      const activeObj = chats.find(c => c.chat_id === ACTIVE_CHAT) || chats[0];
+      document.getElementById("chatPickerLabel").textContent = activeObj ? activeObj.title : "No Group";
+      document.getElementById("chatSheetList").innerHTML = chats.length ? chats.map(c => `
+        <div class="chat-option ${c.chat_id === ACTIVE_CHAT ? 'active' : ''}" onclick="selectChat(${c.chat_id})">
+          <div>
+            <b>${esc(c.title)}</b>
+            <div class="sub">ID ${c.chat_id}</div>
+          </div>
+          <span style="color:var(--accent);">${c.chat_id === ACTIVE_CHAT ? ic("checkPlain", 16) : ""}</span>
+        </div>
+      `).join("") : `<div class="sub">Add Sentinel to a group to manage it here.</div>`;
+
+      requestAnimationFrame(moveDockPill);
+      if (!ACTIVE_CHAT) return;
+
+      const p = STATE.profile || {};
+      const prefs = STATE.card_prefs || { template: "sentinel_signature", avatar_shape: "circle", tagline: "" };
+      applyAmbientTheme(prefs.template);
+
+      const name = p.name || STATE.user.first_name || "Member";
+      const tagStr = (STATE.badge && STATE.badge.tag) ? STATE.badge.tag : `「★ ʟᴠʟ ${p.level || 1}」`;
+
+      document.getElementById("rpAvatar").textContent = name[0].toUpperCase();
+      document.getElementById("rpAvatar").className = "rp-avatar" + (prefs.avatar_shape === "rounded" ? " rounded" : "");
+      document.getElementById("rpName").textContent = name;
+      document.getElementById("rpHandle").textContent = p.username ? `@${p.username}` : `ID ${p.user_id}`;
+      document.getElementById("rpBadge").textContent = tagStr;
+      document.getElementById("rpLvl").textContent = p.level || 1;
+      document.getElementById("rpXp").textContent = `${(p.current_xp||0).toLocaleString()} / ${(p.needed_xp||100).toLocaleString()} msgs (${p.percent||0}%)`;
+      document.getElementById("rpFill").style.width = `${Math.max(5, p.percent || 0)}%`;
+      document.getElementById("rpRank").textContent = p.rank ? `#${p.rank}` : "—";
+      document.getElementById("rpMsgs").textContent = (p.total_messages || 0).toLocaleString();
+      document.getElementById("rpStreak").textContent = `${p.current_streak || 0}d · ${p.rep || 0}`;
+
+      document.getElementById("tgAv").textContent = name[0].toUpperCase();
+      document.getElementById("tgName").textContent = name;
+      document.getElementById("tgTag").textContent = tagStr;
+      document.getElementById("tgSampleMsg").textContent = prefs.tagline || "Good night everyone!";
+
+      const ins = STATE.insights || {};
+      if (ins.rival) {
+        document.getElementById("insRivalName").textContent = ins.rival.name.slice(0, 14);
+        document.getElementById("insRivalGap").textContent = `${ins.rival.gap} msgs for #${ins.rival.rank}`;
+      } else {
+        document.getElementById("insRivalName").innerHTML = `${ic("crown", 13)} Crowned`;
+        document.getElementById("insRivalGap").textContent = "Top of chat";
+      }
+      if (ins.archetype) {
+        document.getElementById("insArchLabel").innerHTML = `${ic("spark", 12)} ${esc(ins.archetype.label)}`;
+        document.getElementById("insArchWin").textContent = `Peak ${ins.archetype.window}`;
+      }
+      if (ins.top_duo) {
+        document.getElementById("insDuoName").textContent = ins.top_duo.target_name.slice(0, 14);
+        document.getElementById("insDuoCnt").textContent = `${ins.top_duo.reply_count} replies`;
+      } else {
+        document.getElementById("insDuoName").textContent = "—";
+        document.getElementById("insDuoCnt").textContent = "No replies yet";
+      }
+
+      /* Swipeable Theme Preview Strip */
+      document.getElementById("themeStrip").innerHTML = (STATE.templates || []).map(t => `
+        <button class="theme-swatch ${prefs.template === t.id ? 'active' : ''}"
+                style="background:radial-gradient(circle at 82% 18%, ${t.glow}, transparent 60%), linear-gradient(155deg, ${t.bg_top}, ${t.bg_bot});"
+                onclick="savePrefs({template:'${t.id}'})">
+          <div class="theme-dot-row">
+            <span class="theme-orb" style="background:${t.accent};box-shadow:0 0 12px ${t.accent};"></span>
+            <span class="theme-check">${ic("checkPlain", 14)}</span>
+          </div>
+          <div class="theme-name">${esc(stripEmoji(t.label))}</div>
+        </button>
+      `).join("");
+
+      document.getElementById("shapeCircle").classList.toggle("active", prefs.avatar_shape !== "rounded");
+      document.getElementById("shapeRounded").classList.toggle("active", prefs.avatar_shape === "rounded");
+      document.getElementById("taglineInp").value = prefs.tagline || "";
+
+      renderChronicle();
+      if (isAdmin && STATE.admin) renderAdmin();
+    }
+
+    function openChatSheet() {
+      haptic("light");
+      document.getElementById("chatSheetBackdrop").classList.add("open");
+      document.getElementById("appShell").classList.add("drawer-open");
+    }
+    function closeChatSheet() {
+      document.getElementById("chatSheetBackdrop").classList.remove("open");
+      document.getElementById("appShell").classList.remove("drawer-open");
+    }
+    function selectChat(cid) {
+      haptic("select");
+      closeChatSheet();
+      if (cid !== ACTIVE_CHAT) {
+        closeStudioSub(true);
+        loadBootstrap(cid);
+      }
+    }
+
+    function renderChronicle() {
+      const ch = STATE.chronicle || {};
+      const isAdmin = STATE.role === "owner" || STATE.role === "admin";
+      document.getElementById("chrBusyDate").textContent = (ch.busiest_day && ch.busiest_day.date) || "No data";
+      document.getElementById("chrBusyCnt").textContent = `${((ch.busiest_day && ch.busiest_day.count) || 0).toLocaleString()} msgs`;
+      document.getElementById("chrClimber").textContent = ch.fastest_climber ? ch.fastest_climber.name : "—";
+      document.getElementById("chrClimberCnt").textContent = ch.fastest_climber ? `${ch.fastest_climber.weekly_msgs} msgs` : "No data";
+
+      const hall = ch.streak_hall || [];
+      document.getElementById("chrStreaks").innerHTML = hall.length ? hall.map((x, i) => `
+        <div class="list-row">
+          <div class="row"><span class="rank-num">#${i+1}</span><b>${esc(x.name)}</b></div>
+          <div style="color:var(--accent);font-weight:700;font-size:12px;">「${x.longest_streak} ᴅᴀʏ ↯」</div>
+        </div>
+      `).join("") : `<div class="sub">No streaks recorded yet.</div>`;
+
+      const quotes = ch.quotes || [];
+      document.getElementById("chrQuotes").innerHTML = quotes.length ? quotes.map(q => `
+        <div class="quote-card">
+          <div style="font-size:13px;line-height:1.45;">“${esc(q.quote_text)}”</div>
+          <div class="row" style="justify-content:space-between;margin-top:6px;">
+            <span class="sub">— <b>${esc(q.author_name)}</b> · ${esc(q.created_at)}</span>
+            ${isAdmin ? `<span class="sub" style="color:var(--danger);cursor:pointer;" onclick="deleteQuote(${Number(q.id)})">Delete</span>` : ""}
+          </div>
+        </div>
+      `).join("") : `<div class="sub">Reply to a great message with /quote to star it here.</div>`;
+    }
+
+    function renderAdmin() {
+      const a = STATE.admin;
+      const pl = a.pulse || { velocity_per_min: 0, active_30m: 0, health_pct: 100 };
+      const pv = document.getElementById("pulseVel");
+      const pa = document.getElementById("pulseAct");
+      if (pv) pv.textContent = Number(pl.velocity_per_min || 0).toFixed(1);
+      if (pa) pa.textContent = pl.active_30m || 0;
+      document.getElementById("pulseHealth").textContent = `${pl.health_pct}%`;
+      document.getElementById("healthArc").setAttribute("stroke-dashoffset", String(56.5 - (56.5 * pl.health_pct / 100)));
+
+      const lockSet = new Set(a.locks || []);
+      document.getElementById("locksGrid").innerHTML = a.lock_catalog.map(l => {
+        const on = lockSet.has(l.id);
+        return `<button class="btn ${on ? 'off' : ''}" onclick="toggleLock('${l.id}', ${!on})">${ic(on ? "lock" : "unlock", 14)} ${esc(stripEmoji(l.label))}</button>`;
+      }).join("");
+
+      const disSet = new Set(a.disabled_cmds || []);
+      document.getElementById("memberCmdsGrid").innerHTML = a.member_cmds.map(c => {
+        const off = disSet.has(c.id);
+        return `<button class="btn ${off ? 'off' : 'on'}" onclick="toggleCmd('${c.id}', ${!off})">${ic(off ? "dotOff" : "dotOn", 11)} /${c.id}</button>`;
+      }).join("");
+      document.getElementById("adminCmdsGrid").innerHTML = a.admin_cmds.map(c => {
+        const off = disSet.has(c.id);
+        return `<button class="btn ${off ? 'off' : 'on'}" onclick="toggleCmd('${c.id}', ${!off})">${ic(off ? "dotOff" : "dotOn", 11)} /${c.id}</button>`;
+      }).join("");
+
+      const st = a.settings || {};
+      const sw = [
+        ["welcome_enabled", "Welcome Message", "Greet new members in group chat"],
+        ["clean_welcome", "Clean Previous Welcome", "Delete old welcome when a new one posts"],
+        ["goodbye_enabled", "Goodbye Message", "Notify chat when a member leaves"],
+        ["clean_service", "Clean Service Notices", "Auto-remove join/leave system banners"],
+        ["reports_enabled", "Reports (@admin / /report)", "Let members alert admins cleanly"],
+      ];
+      if (STATE.role === "owner") {
+        sw.unshift(["ai_mod_enabled", "AI Responses in Chat", "Owner-only Gemini chat moderation"]);
+      }
+      document.getElementById("greetSwitches").innerHTML = sw.map(([k, lbl, sub]) => `
+        <div class="switch-row">
+          <span class="switch-label">${lbl}<small>${sub}</small></span>
+          <button class="pill-switch ${st[k] ? 'on' : ''}" onclick="toggleSetting('${k}', ${!st[k]})"></button>
+        </div>
+      `).join("");
+      document.getElementById("welcomeTxt").value = st.welcome_text || "";
+
+      document.getElementById("reactList").innerHTML = (a.reactions || []).length ? a.reactions.map((r, idx) => `
+        <div class="list-row">
+          <div>
+            <b>${esc(r.trigger_word)}</b>
+            <div class="sub">${esc(r.react_emoji || '')} ${esc((r.reply_text || '').replace(/<[^>]+>/g,'').slice(0,42))}</div>
+          </div>
+          <button class="btn danger" style="padding:6px 9px;" onclick="delReactionIdx(${idx})">${ic("x", 13)}</button>
+        </div>
+      `).join("") : `<div class="sub">No word reactions set yet.</div>`;
+
+      document.getElementById("blModeGrid").innerHTML = ["delete","warn","mute","ban"].map(m =>
+        `<button class="btn ${st.blacklist_mode === m ? 'active' : ''}" onclick="setBlMode('${m}')">${m.toUpperCase()}</button>`
+      ).join("");
+      document.getElementById("blChips").innerHTML = (a.blacklist || []).map((w, idx) =>
+        `<span class="bl-chip" onclick="rmBlacklistIdx(${idx})">${ic("x", 11)} ${esc(w)}</span>`
+      ).join("") || `<span class="sub">No blocked words.</span>`;
+
+      const td = a.today || {};
+      document.getElementById("actTotal").textContent = (td.total_messages_today || 0).toLocaleString();
+      document.getElementById("actUsers").textContent = (td.active_members_today || 0).toLocaleString();
+      document.getElementById("actFlags").textContent = ((td.warns_today || 0) + (td.hate_speech_today || 0)).toLocaleString();
+
+      (td.members || []).forEach(m => MEMBER_REGISTRY.set(Number(m.user_id), m));
+      document.getElementById("actMemberList").innerHTML = (td.members || []).length ? td.members.map(m => `
+        <div class="list-row" onclick="openDrawerById(${Number(m.user_id)})">
+          <div>
+            <b>${esc(m.name)}</b> ${m.manual_tag ? `<span class="sub">[${esc(m.manual_tag)}]</span>` : ""}
+            <div class="sub num">${m.total} msgs · ${m.current_streak}d streak · ${m.warns} warns</div>
+          </div>
+          <span style="color:var(--accent);font-size:12px;font-weight:700;">Manage ›</span>
+        </div>
+      `).join("") : `<div class="sub">No messages logged today yet.</div>`;
+
+      renderStudioHubBadges();
+    }
+
+    function renderStudioHubBadges() {
+      const setBadge = (id, text, cls = "") => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text;
+        el.className = "status-pill" + (cls ? " " + cls : "");
+      };
+
+      const dm = STUDIO_EXT.dm_greeter || {};
+      const dmOn = dm.enabled_join_request || dm.enabled_join;
+      setBadge("badge-dm", dmOn ? "Active" : "Off", dmOn ? "live" : "");
+
+      const totalBtns = (STUDIO_EXT.changes || []).reduce((acc, x) => acc + (x.buttons ? x.buttons.length : 0), 0);
+      setBadge("badge-changes", `${totalBtns} ${totalBtns === 1 ? "btn" : "btns"}`, totalBtns ? "live" : "");
+
+      const lg = STUDIO_EXT.log_group || {};
+      setBadge("badge-logs", lg.enabled && lg.log_chat_id ? "Linked" : "Unlinked", lg.enabled && lg.log_chat_id ? "live" : "");
+
+      if (STATE && STATE.admin) {
+        const a = STATE.admin;
+        const lCnt = (a.locks || []).length;
+        setBadge("badge-locks", lCnt ? `${lCnt} locked` : "Open", lCnt ? "warn" : "");
+
+        const dCnt = (a.disabled_cmds || []).length;
+        setBadge("badge-cmds", dCnt ? `${dCnt} off` : "All on", dCnt ? "warn" : "live");
+
+        const wOn = !!(a.settings && a.settings.welcome_enabled);
+        setBadge("badge-greet", wOn ? "Welcome on" : "Quiet", wOn ? "live" : "");
+
+        const rCnt = (a.reactions || []).length;
+        setBadge("badge-reacts", `${rCnt} ${rCnt === 1 ? "rule" : "rules"}`, rCnt ? "live" : "");
+
+        const bCnt = (a.blacklist || []).length;
+        setBadge("badge-bl", `${bCnt} words`, bCnt ? "warn" : "");
+      }
+    }
+
+    /* =========================================
+       TOP-3 PODIUM + LEADERBOARD LIST
+       ========================================= */
+    async function loadBoard(period) {
+      haptic("select");
+      document.querySelectorAll("#lbTabs .tab-chip").forEach(b => b.classList.toggle("active", b.dataset.p === period));
+      const podium = document.getElementById("lbPodium");
+      const box = document.getElementById("lbList");
+      podium.classList.add("hidden");
+      box.classList.remove("hidden");
+      box.innerHTML = `<div class="skel-row"></div><div class="skel-row"></div><div class="skel-row"></div>`;
+      try {
+        const res = await api(`/leaderboard?chat_id=${ACTIVE_CHAT}&period=${period}`);
+        BOARD_ROWS = res.rows || [];
+        BOARD_ROWS.forEach(r => {
+          if (!MEMBER_REGISTRY.has(Number(r.user_id))) {
+            MEMBER_REGISTRY.set(Number(r.user_id), { user_id: r.user_id, name: r.name, username: r.username, manual_tag: "" });
+          }
+        });
+        const isAdmin = STATE.role === "owner" || STATE.role === "admin";
+        const unit = period === "rep" ? "rep" : (period === "streaks" ? "days" : "msgs");
+
+        let listRows = BOARD_ROWS;
+        if (BOARD_ROWS.length >= 3) {
+          const order = [BOARD_ROWS[1], BOARD_ROWS[0], BOARD_ROWS[2]];
+          podium.innerHTML = order.map(r => {
+            const isFirst = r.rank === 1;
+            const clickAttr = isAdmin ? `onclick="openDrawerById(${Number(r.user_id)})"` : "";
+            return `
+              <div class="podium-card ${isFirst ? 'first' : ''}" ${clickAttr}>
+                <div class="podium-rank">${isFirst ? ic("crown", 11) : ""} #${r.rank}</div>
+                <div class="podium-av">${esc((r.name || "M")[0].toUpperCase())}</div>
+                <div class="podium-name">${esc(r.name)}</div>
+                <div class="podium-score">${Number(r.score).toLocaleString()} ${unit}</div>
+                <div class="podium-lvl">LVL ${r.level}</div>
+              </div>
+            `;
+          }).join("");
+          podium.classList.remove("hidden");
+          listRows = BOARD_ROWS.slice(3);
+        }
+
+        if (!BOARD_ROWS.length) {
+          box.innerHTML = `<div class="sub">No data yet for this period.</div>`;
+        } else if (!listRows.length) {
+          box.classList.add("hidden");
+        } else {
+          box.innerHTML = listRows.map(r => `
+            <div class="list-row" ${isAdmin ? `onclick="openDrawerById(${Number(r.user_id)})"` : ""}>
+              <div class="row">
+                <span class="rank-num">#${r.rank}</span>
+                <div>
+                  <b>${esc(r.name)}</b>
+                  <div class="sub">LVL ${r.level} ${r.username ? '· @'+esc(r.username) : ''}</div>
+                </div>
+              </div>
+              <div class="num" style="font-weight:800;color:var(--accent);font-size:13px;">${Number(r.score).toLocaleString()} ${unit}</div>
+            </div>
+          `).join("");
+        }
+      } catch (e) { box.innerHTML = `<div class="sub">${esc(e.message)}</div>`; }
+    }
+
+    /* =========================================
+       BENTO STUDIO NAVIGATION
+       ========================================= */
+    function openStudioSub(sub) {
+      haptic("select");
+      ACTIVE_STUDIO_SUB = sub;
+      document.getElementById("studioHub").classList.add("hidden");
+      document.getElementById("studioSubWrap").classList.remove("hidden");
+      document.querySelectorAll(".studio-sub").forEach(el => el.classList.add("hidden"));
+      const target = document.getElementById("st-" + sub);
+      if (target) target.classList.remove("hidden");
+      const meta = STUDIO_META[sub] || ["Studio", "Configure module"];
+      document.getElementById("studioSubTitle").textContent = meta[0];
+      document.getElementById("studioSubDesc").textContent = meta[1];
+      if (sub === "dm") renderDmBuilder();
+      if (sub === "changes") renderChangesBuilder();
+      if (sub === "logs") renderLogGroupUI();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function closeStudioSub(silent = false) {
+      if (!silent) haptic("light");
+      ACTIVE_STUDIO_SUB = null;
+      document.getElementById("studioSubWrap").classList.add("hidden");
+      document.getElementById("studioHub").classList.remove("hidden");
+      renderStudioHubBadges();
+    }
+
+    /* =========================================
+       DM GREETER & /changes BUTTON/COLOR BUILDER
+       ========================================= */
+    function insertVar(inputId, token) {
+      haptic("light");
+      const el = document.getElementById(inputId);
+      if (!el) return;
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? el.value.length;
+      el.value = el.value.slice(0, start) + token + el.value.slice(end);
+      el.focus();
+      if (inputId === "dmMsgInp") renderDmPreview();
+      else renderChangePreview();
+    }
+
+    function renderColorPicker(prefix) {
+      const box = document.getElementById(prefix + "ColorRow");
+      if (!box) return;
+      const cur = BUILDER_COLOR[prefix] || "primary";
+      box.innerHTML = COLOR_SWATCHES.map(([id, label, hex]) => `
+        <button class="color-dot ${cur === id ? 'active' : ''}" onclick="pickBuilderColor('${prefix}','${id}')">
+          <span class="swatch" style="background:${hex};"></span>${label}
+        </button>
+      `).join("");
+    }
+
+    function pickBuilderColor(prefix, style) {
+      haptic("select");
+      BUILDER_COLOR[prefix] = style;
+      renderColorPicker(prefix);
+    }
+
+    function renderButtonList(prefix, buttons) {
+      const box = document.getElementById(prefix + "BtnList");
+      if (!box) return;
+      if (!buttons.length) {
+        box.innerHTML = `<div class="sub">No buttons yet. Add a URL link or popup/reply button below.</div>`;
+        return;
+      }
+      box.innerHTML = buttons.map((b, i) => `
+        <div class="list-row" style="cursor:default;">
+          <div class="row" style="gap:9px;min-width:0;">
+            <span style="color:var(--accent);">${ic(b.type === "url" ? "link" : "msg", 15)}</span>
+            <div style="min-width:0;">
+              <b>${esc(b.text)}</b> <span class="status-pill" style="margin-left:4px;">${esc(b.style)}</span>
+              <div class="sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:210px;">${esc(b.value)}</div>
+            </div>
+          </div>
+          <button class="btn danger" style="padding:5px 8px;" onclick="removeBuilderButton('${prefix}',${i})">${ic("x", 13)}</button>
+        </div>
+      `).join("");
+    }
+
+    function renderTelegramPreview(containerId, msgText, buttons) {
+      const box = document.getElementById(containerId);
+      if (!box) return;
+      const cleanText = (msgText || "Your custom message preview appears here.")
+        .replace(/<[^>]+>/g, "")
+        .replace(/\{first_name\}/g, (STATE && STATE.user && STATE.user.first_name) || "Alex")
+        .replace(/\{mention\}/g, (STATE && STATE.user && STATE.user.first_name) || "Alex")
+        .replace(/\{username\}/g, (STATE && STATE.user && STATE.user.username) ? "@" + STATE.user.username : "@member")
+        .replace(/\{chat\}/g, document.getElementById("chatPickerLabel").textContent || "Your Group");
+
+      const rows = [];
+      for (let i = 0; i < buttons.length; i += 2) {
+        rows.push(buttons.slice(i, i + 2));
+      }
+      const kbHtml = rows.length ? `<div class="tg-live-kb">${rows.map(r => `
+        <div class="tg-live-row">${r.map(b => `
+          <div class="tg-live-btn ${esc(b.style)}">
+            ${ic(b.type === "url" ? "link" : "msg", 13)}
+            <span>${esc(b.text)}</span>
+          </div>
+        `).join("")}</div>
+      `).join("")}</div>` : "";
+
+      box.innerHTML = `<div class="tg-live-msg">${esc(cleanText)}</div>${kbHtml}`;
+    }
+
+    function renderDmBuilder() {
+      const dm = STUDIO_EXT.dm_greeter || {};
+      document.getElementById("sw-dm-req").classList.toggle("on", !!dm.enabled_join_request);
+      document.getElementById("sw-dm-join").classList.toggle("on", !!dm.enabled_join);
+      document.getElementById("sw-dm-approve").classList.toggle("on", !!dm.auto_approve);
+      document.getElementById("dmMsgInp").value = dm.message_html || "";
+      renderColorPicker("dm");
+      renderButtonList("dm", dm.buttons || []);
+      renderDmPreview();
+    }
+
+    function renderDmPreview() {
+      const txt = document.getElementById("dmMsgInp").value;
+      renderTelegramPreview("dmLivePreview", txt, (STUDIO_EXT.dm_greeter && STUDIO_EXT.dm_greeter.buttons) || []);
+    }
+
+    function toggleDmFlag(key) {
+      haptic("light");
+      STUDIO_EXT.dm_greeter[key] = !STUDIO_EXT.dm_greeter[key];
+      renderDmBuilder();
+      saveDmGreeter(true);
+    }
+
+    function getActiveChangeObj() {
+      const list = STUDIO_EXT.changes || [];
+      let item = list.find(x => x.cmd_name === ACTIVE_CHANGE_CMD);
+      if (!item) {
+        item = { cmd_name: ACTIVE_CHANGE_CMD, label: "/" + ACTIVE_CHANGE_CMD, message_html: "", buttons: [], enabled: true };
+        list.push(item);
+        STUDIO_EXT.changes = list;
+      }
+      return item;
+    }
+
+    function renderChangesBuilder() {
+      const list = STUDIO_EXT.changes || [];
+      document.getElementById("changesCmdTabs").innerHTML = list.map(c => `
+        <button class="tab-chip ${c.cmd_name === ACTIVE_CHANGE_CMD ? 'active' : ''}" onclick="selectChangeCmd('${esc(c.cmd_name)}')">
+          /${esc(c.cmd_name)}${c.buttons && c.buttons.length ? ' · ' + c.buttons.length : ''}
+        </button>
+      `).join("");
+
+      const cur = getActiveChangeObj();
+      document.getElementById("chActiveTitle").textContent = "/" + cur.cmd_name;
+      document.getElementById("sw-ch-en").classList.toggle("on", cur.enabled !== false);
+      document.getElementById("chMsgInp").value = cur.message_html || "";
+      renderColorPicker("ch");
+      renderButtonList("ch", cur.buttons || []);
+      renderChangePreview();
+    }
+
+    function renderChangePreview() {
+      const cur = getActiveChangeObj();
+      const txt = document.getElementById("chMsgInp").value || `Default reply for /${cur.cmd_name}`;
+      renderTelegramPreview("chLivePreview", txt, cur.buttons || []);
+    }
+
+    function selectChangeCmd(cmd) {
+      haptic("select");
+      ACTIVE_CHANGE_CMD = cmd;
+      renderChangesBuilder();
+    }
+
+    function addCustomChangeCmd() {
+      const inp = document.getElementById("newChangeCmdInp");
+      const clean = inp.value.trim().toLowerCase().replace(/^\/+/, "").replace(/[^a-z0-9_]/g, "");
+      if (!clean) return toast("Enter a valid command name.");
+      inp.value = "";
+      ACTIVE_CHANGE_CMD = clean;
+      getActiveChangeObj();
+      renderChangesBuilder();
+      haptic("light");
+    }
+
+    function toggleChangeEnabled() {
+      haptic("light");
+      const cur = getActiveChangeObj();
+      cur.enabled = !(cur.enabled !== false);
+      renderChangesBuilder();
+    }
+
+    function addBuilderButton(prefix) {
+      const tInp = document.getElementById(prefix + "BtnText");
+      const tySel = document.getElementById(prefix + "BtnType");
+      const vInp = document.getElementById(prefix + "BtnVal");
+      const text = tInp.value.trim();
+      const type = tySel.value;
+      const value = vInp.value.trim();
+      if (!text || !value) return toast("Enter both a button label and value.");
+      if (type === "url" && !/^(https?:\/\/|tg:\/\/)/i.test(value)) {
+        return toast("Link URLs must start with https:// or tg://");
+      }
+
+      const list = prefix === "dm"
+        ? (STUDIO_EXT.dm_greeter.buttons = STUDIO_EXT.dm_greeter.buttons || [])
+        : (getActiveChangeObj().buttons = getActiveChangeObj().buttons || []);
+
+      if (list.length >= 12) return toast("Maximum 12 buttons per message.");
+      list.push({
+        text,
+        type,
+        value,
+        style: BUILDER_COLOR[prefix] || "primary",
+        emoji: "",
+        row: Math.floor(list.length / 2),
+      });
+      tInp.value = "";
+      vInp.value = "";
+      haptic("success");
+      if (prefix === "dm") renderDmBuilder();
+      else renderChangesBuilder();
+    }
+
+    function removeBuilderButton(prefix, idx) {
+      haptic("light");
+      const list = prefix === "dm" ? (STUDIO_EXT.dm_greeter.buttons || []) : (getActiveChangeObj().buttons || []);
+      list.splice(idx, 1);
+      list.forEach((b, i) => { b.row = Math.floor(i / 2); });
+      if (prefix === "dm") renderDmBuilder();
+      else renderChangesBuilder();
+    }
+
+    async function saveDmGreeter(silent = false) {
+      if (!silent) haptic("medium");
+      try {
+        const msgHtml = document.getElementById("dmMsgInp").value;
+        const r = await api("/studio/dm-greeter", "POST", {
+          chat_id: ACTIVE_CHAT,
+          enabled_join_request: !!STUDIO_EXT.dm_greeter.enabled_join_request,
+          enabled_join: !!STUDIO_EXT.dm_greeter.enabled_join,
+          auto_approve: !!STUDIO_EXT.dm_greeter.auto_approve,
+          message_html: msgHtml,
+          buttons: STUDIO_EXT.dm_greeter.buttons || [],
+        });
+        STUDIO_EXT.dm_greeter = r.dm_greeter;
+        renderStudioHubBadges();
+        if (!silent) { haptic("success"); toast("DM Greeter saved!"); }
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function testDmGreeter() {
+      haptic("light");
+      await saveDmGreeter(true);
+      try {
+        const r = await api("/studio/dm-greeter/test", "POST", { chat_id: ACTIVE_CHAT });
+        haptic("success");
+        toast(r.message || "Test DM sent!");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function saveActiveChange() {
+      haptic("medium");
+      const cur = getActiveChangeObj();
+      cur.message_html = document.getElementById("chMsgInp").value;
+      try {
+        const r = await api("/studio/changes", "POST", {
+          chat_id: ACTIVE_CHAT,
+          cmd_name: cur.cmd_name,
+          message_html: cur.message_html,
+          buttons: cur.buttons || [],
+          enabled: cur.enabled !== false,
+        });
+        STUDIO_EXT.changes = r.changes;
+        renderChangesBuilder();
+        renderStudioHubBadges();
+        haptic("success");
+        toast(`Saved /${cur.cmd_name}!`);
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function previewActiveChange() {
+      haptic("light");
+      await saveActiveChange();
+      try {
+        const r = await api("/studio/changes/preview", "POST", { chat_id: ACTIVE_CHAT, cmd_name: ACTIVE_CHANGE_CMD });
+        haptic("success");
+        toast(r.message || "Preview sent to your DM!");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    /* =========================================
+       SECONDARY LOG GROUP (MINI APP ONLY)
+       ========================================= */
+    function renderLogGroupUI() {
+      const lg = STUDIO_EXT.log_group || { enabled: false, log_chat_id: null, log_chat_title: "", topic_id: null, filters: {} };
+      const flt = lg.filters || { moderation: true, commands: true, joins: true, settings: true };
+      document.getElementById("sw-log-en").classList.toggle("on", !!lg.enabled);
+      ["moderation", "commands", "joins", "settings"].forEach(k => {
+        const sw = document.getElementById("sw-lf-" + k);
+        if (sw) sw.classList.toggle("on", flt[k] !== false);
+      });
+      document.getElementById("logChatIdInp").value = lg.log_chat_id || "";
+      document.getElementById("logTopicIdInp").value = lg.topic_id || "";
+      document.getElementById("logConnectedBanner").innerHTML = lg.log_chat_id
+        ? `Linked to <b style="color:var(--ok);">${esc(lg.log_chat_title || "Group " + lg.log_chat_id)}</b> (<code>${lg.log_chat_id}</code>)${lg.topic_id ? ' · Topic ' + lg.topic_id : ''}`
+        : `Add Sentinel to your secondary log group as admin, then pick it below or paste its ID.`;
+
+      const candidates = STUDIO_EXT.candidate_log_chats || [];
+      document.getElementById("logChatCards").innerHTML = candidates.length ? candidates.map(c => `
+        <div class="chat-option ${Number(lg.log_chat_id) === Number(c.chat_id) ? 'active' : ''}" onclick="pickLogChat(${c.chat_id})">
+          <div>
+            <b>${esc(c.title)}</b>
+            <div class="sub">ID ${c.chat_id}${c.is_forum ? ' · Forum Topics' : ''}</div>
+          </div>
+          <span style="color:var(--accent);">${Number(lg.log_chat_id) === Number(c.chat_id) ? ic("checkPlain", 16) : "Select"}</span>
+        </div>
+      `).join("") : `<div class="sub" style="margin-bottom:8px;">No other groups detected yet — paste a secondary group ID below.</div>`;
+    }
+
+    function pickLogChat(cid) {
+      haptic("select");
+      document.getElementById("logChatIdInp").value = String(cid);
+      STUDIO_EXT.log_group.log_chat_id = cid;
+      STUDIO_EXT.log_group.enabled = true;
+      renderLogGroupUI();
+    }
+
+    function toggleLogFlag(key) {
+      haptic("light");
+      STUDIO_EXT.log_group[key] = !STUDIO_EXT.log_group[key];
+      renderLogGroupUI();
+    }
+
+    function toggleLogFilter(key) {
+      haptic("light");
+      STUDIO_EXT.log_group.filters = STUDIO_EXT.log_group.filters || {};
+      STUDIO_EXT.log_group.filters[key] = !(STUDIO_EXT.log_group.filters[key] !== false);
+      renderLogGroupUI();
+    }
+
+    async function saveLogGroup() {
+      haptic("medium");
+      const rawId = document.getElementById("logChatIdInp").value.trim();
+      const rawTopic = document.getElementById("logTopicIdInp").value.trim();
+      if (!rawId) return toast("Select a group or enter a secondary Group ID.");
+      try {
+        const r = await api("/studio/log-group", "POST", {
+          chat_id: ACTIVE_CHAT,
+          enabled: true,
+          log_chat_id: Number(rawId),
+          topic_id: rawTopic ? Number(rawTopic) : null,
+          filters: STUDIO_EXT.log_group.filters || { moderation: true, commands: true, joins: true, settings: true },
+        });
+        STUDIO_EXT.log_group = r.log_group;
+        renderLogGroupUI();
+        renderStudioHubBadges();
+        haptic("success");
+        toast("Secondary Log Group linked!");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function testLogGroup() {
+      haptic("light");
+      try {
+        const r = await api("/studio/log-group/test", "POST", { chat_id: ACTIVE_CHAT });
+        haptic("success");
+        toast(r.message || "Test log posted!");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function unlinkLogGroup() {
+      haptic("medium");
+      try {
+        const r = await api("/studio/log-group", "POST", { chat_id: ACTIVE_CHAT, unlink: true });
+        STUDIO_EXT.log_group = r.log_group;
+        renderLogGroupUI();
+        renderStudioHubBadges();
+        haptic("success");
+        toast("Log group unlinked.");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    /* =========================================
+       EXISTING OPTIMISTIC ADMIN & CARD ACTIONS
+       ========================================= */
+    async function savePrefs(patch) {
+      haptic("light");
+      const prev = { ...(STATE.card_prefs || {}) };
+      STATE.card_prefs = { ...prev, ...patch };
+      renderAll();
+      try {
+        const r = await api("/card-prefs", "POST", patch);
+        STATE.card_prefs = r.card_prefs;
+        renderAll();
+        haptic("success");
+        toast("Card style updated!");
+      } catch (e) { STATE.card_prefs = prev; renderAll(); haptic("error"); toast(e.message); }
+    }
+
+    async function toggleLock(lockType, locked) {
+      haptic("light");
+      const prev = [...(STATE.admin.locks || [])];
+      const set = new Set(prev);
+      locked ? set.add(lockType) : set.delete(lockType);
+      STATE.admin.locks = Array.from(set);
+      renderAdmin();
+      try {
+        const r = await api("/admin/locks", "POST", { chat_id: ACTIVE_CHAT, lock_type: lockType, locked });
+        STATE.admin.locks = r.locks;
+        renderAdmin();
+        toast(`${locked ? 'Locked' : 'Unlocked'} ${lockType}`);
+      } catch (e) { STATE.admin.locks = prev; renderAdmin(); haptic("error"); toast(e.message); }
+    }
+
+    async function clearLocks() {
+      haptic("medium");
+      try {
+        const r = await api("/admin/locks", "POST", { chat_id: ACTIVE_CHAT, clear_all: true });
+        STATE.admin.locks = r.locks;
+        renderAdmin();
+        haptic("success");
+        toast("All locks cleared.");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function toggleCmd(cmd, disabled) {
+      haptic("light");
+      const prev = [...(STATE.admin.disabled_cmds || [])];
+      const set = new Set(prev);
+      disabled ? set.add(cmd) : set.delete(cmd);
+      STATE.admin.disabled_cmds = Array.from(set);
+      renderAdmin();
+      try {
+        const r = await api("/admin/commands", "POST", { chat_id: ACTIVE_CHAT, cmd_name: cmd, disabled });
+        STATE.admin.disabled_cmds = r.disabled_cmds;
+        renderAdmin();
+        toast(`/${cmd} ${disabled ? 'disabled' : 'enabled'}`);
+      } catch (e) { STATE.admin.disabled_cmds = prev; renderAdmin(); haptic("error"); toast(e.message); }
+    }
+
+    async function toggleSetting(key, val) {
+      haptic("light");
+      const prev = { ...(STATE.admin.settings || {}) };
+      STATE.admin.settings = { ...prev, [key]: val };
+      renderAdmin();
+      try {
+        const r = await api("/admin/settings", "POST", { chat_id: ACTIVE_CHAT, updates: { [key]: val } });
+        STATE.admin.settings = r.settings;
+        renderAdmin();
+      } catch (e) { STATE.admin.settings = prev; renderAdmin(); haptic("error"); toast(e.message); }
+    }
+
+    async function saveWelcomeText() {
+      haptic("light");
+      try {
+        const txt = document.getElementById("welcomeTxt").value;
+        const r = await api("/admin/settings", "POST", { chat_id: ACTIVE_CHAT, updates: { welcome_text: txt, welcome_enabled: true } });
+        STATE.admin.settings = r.settings;
+        renderAdmin();
+        haptic("success");
+        toast("Welcome saved!");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function syncAutoTags() {
+      haptic("medium");
+      try {
+        toast("Syncing Framed / Sleek tags...");
+        const r = await api("/admin/sync-tags", "POST", { chat_id: ACTIVE_CHAT });
+        haptic("success");
+        toast(`Updated ${r.updated} member tag(s)!`);
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function addReaction() {
+      const w = document.getElementById("reactWord").value.trim();
+      const em = document.getElementById("reactEmoji").value.trim();
+      const rep = document.getElementById("reactReply").value.trim();
+      if (!w) return toast("Enter a trigger word.");
+      haptic("light");
+      try {
+        const r = await api("/admin/reactions", "POST", { chat_id: ACTIVE_CHAT, action: "upsert", trigger_word: w, react_emoji: em || null, reply_text: rep || null });
+        STATE.admin.reactions = r.reactions;
+        document.getElementById("reactWord").value = "";
+        document.getElementById("reactEmoji").value = "";
+        document.getElementById("reactReply").value = "";
+        renderAdmin();
+        haptic("success");
+        toast(`Saved trigger '${w}'`);
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function delReactionIdx(idx) {
+      const item = STATE.admin.reactions[idx];
+      if (!item) return;
+      haptic("light");
+      try {
+        const r = await api("/admin/reactions", "POST", { chat_id: ACTIVE_CHAT, action: "delete", trigger_word: item.trigger_word });
+        STATE.admin.reactions = r.reactions;
+        renderAdmin();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function setBlMode(mode) {
+      haptic("select");
+      try {
+        const r = await api("/admin/blacklist", "POST", { chat_id: ACTIVE_CHAT, action: "mode", mode });
+        STATE.admin.settings = r.settings;
+        renderAdmin();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function addBlacklist() {
+      const inp = document.getElementById("blWordInp");
+      if (!inp.value.trim()) return;
+      haptic("light");
+      try {
+        const r = await api("/admin/blacklist", "POST", { chat_id: ACTIVE_CHAT, action: "add", word: inp.value });
+        STATE.admin.blacklist = r.blacklist;
+        inp.value = "";
+        renderAdmin();
+        haptic("success");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function rmBlacklistIdx(idx) {
+      const w = STATE.admin.blacklist[idx];
+      if (!w) return;
+      haptic("light");
+      try {
+        const r = await api("/admin/blacklist", "POST", { chat_id: ACTIVE_CHAT, action: "remove", word: w });
+        STATE.admin.blacklist = r.blacklist;
+        renderAdmin();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function deleteQuote(id) {
+      haptic("light");
+      try {
+        const r = await api("/admin/quotes/delete", "POST", { chat_id: ACTIVE_CHAT, quote_id: id });
+        STATE.chronicle.quotes = r.quotes;
+        renderChronicle();
+        toast("Quote deleted.");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    /* =========================================
+       MEMBER ACTION DRAWER & OWNER RIGHTS
+       ========================================= */
+    async function openDrawerById(uid) {
+      const u = MEMBER_REGISTRY.get(Number(uid));
+      if (!u) return;
+      haptic("light");
+      DRAWER_USER = u;
+      document.getElementById("drName").textContent = u.name || "Member";
+      document.getElementById("drMeta").textContent = `${u.username ? '@'+u.username+' · ' : ''}ID ${u.user_id}`;
+      document.getElementById("drTagInp").value = u.manual_tag || "";
+      document.getElementById("drawerBackdrop").classList.add("open");
+      document.getElementById("appShell").classList.add("drawer-open");
+
+      const box = document.getElementById("ownerRightsBox");
+      if (STATE && STATE.role === "owner") {
+        box.classList.remove("hidden");
+        document.getElementById("drRightsGrid").innerHTML = `<div class="skel-row" style="grid-column:span 2;height:38px;"></div>`;
+        try {
+          DR_RIGHTS = await api(`/admin/member-rights?chat_id=${ACTIVE_CHAT}&user_id=${u.user_id}`);
+          renderDrawerRights();
+        } catch (e) {
+          document.getElementById("drRightsGrid").innerHTML = `<div class="sub">${esc(e.message)}</div>`;
+        }
+      } else {
+        box.classList.add("hidden");
+      }
+    }
+
+    function renderDrawerRights() {
+      if (!DR_RIGHTS) return;
+      const saBtn = document.getElementById("drSentinelAdminBtn");
+      saBtn.classList.toggle("on", !!DR_RIGHTS.sentinel_admin);
+      document.getElementById("drRightsGrid").innerHTML = RIGHT_LABELS.map(([k, iconName, lbl]) => {
+        const on = !!(DR_RIGHTS.rights && DR_RIGHTS.rights[k]);
+        return `<button class="btn ${on ? 'on' : ''}" onclick="flipRight('${k}')">${ic(iconName, 14)} ${lbl}</button>`;
+      }).join("");
+    }
+
+    function flipRight(k) {
+      if (!DR_RIGHTS || !DR_RIGHTS.rights) return;
+      haptic("select");
+      DR_RIGHTS.rights[k] = !DR_RIGHTS.rights[k];
+      renderDrawerRights();
+    }
+
+    async function toggleSentinelAdmin() {
+      if (!DRAWER_USER || !DR_RIGHTS) return;
+      haptic("light");
+      const next = !DR_RIGHTS.sentinel_admin;
+      try {
+        await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, sentinel_admin: next
+        });
+        DR_RIGHTS.sentinel_admin = next;
+        renderDrawerRights();
+        haptic("success");
+        toast(next ? "Approved as Sentinel Admin!" : "Removed Sentinel Admin.");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function saveMemberRights() {
+      if (!DRAWER_USER || !DR_RIGHTS) return;
+      haptic("medium");
+      try {
+        const r = await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, rights: DR_RIGHTS.rights
+        });
+        haptic("success");
+        toast(r.message || "Rights updated!");
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    async function demoteMember() {
+      if (!DRAWER_USER) return;
+      haptic("medium");
+      try {
+        const r = await api("/admin/member-rights", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, sentinel_admin: false, demote: true
+        });
+        haptic("success");
+        toast(r.message || "Demoted!");
+        closeDrawer();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    function closeDrawer() {
+      document.getElementById("drawerBackdrop").classList.remove("open");
+      document.getElementById("appShell").classList.remove("drawer-open");
+    }
+
+    async function runMemberAction(action) {
+      if (!DRAWER_USER) return;
+      haptic("medium");
+      try {
+        const tag = document.getElementById("drTagInp").value.trim();
+        const r = await api("/admin/member-action", "POST", {
+          chat_id: ACTIVE_CHAT, user_id: DRAWER_USER.user_id, display_name: DRAWER_USER.name, action, tag
+        });
+        haptic("success");
+        toast(r.message || "Done!");
+        closeDrawer();
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    /* =========================================
+       GEMINI-GLOW QUICK SEARCH
+       ========================================= */
+    function runQuickSearch(raw) {
+      const q = raw.trim().toLowerCase();
+      const pop = document.getElementById("searchPop");
+      document.getElementById("clearSearchBtn").classList.toggle("hidden", !q);
+      if (!q || !STATE || !STATE.admin) { pop.classList.remove("open"); return; }
+
+      const items = [];
+      const qClean = q.replace(/^@/, "");
+
+      Object.entries(STUDIO_META).forEach(([key, [title, desc]]) => {
+        if (title.toLowerCase().includes(q) || desc.toLowerCase().includes(q) || key.includes(q)) {
+          items.push({ icon: "sliders", label: `Studio: ${title}`, sub: desc, fn: () => { switchView("studio"); openStudioSub(key); } });
+        }
+      });
+      MEMBER_REGISTRY.forEach(m => {
+        if ((m.name || "").toLowerCase().includes(qClean) || (m.username || "").toLowerCase().includes(qClean)) {
+          items.push({ icon: "user", label: m.name, sub: m.username ? `@${m.username}` : `ID ${m.user_id}`, fn: () => openDrawerById(m.user_id) });
+        }
+      });
+      (STATE.admin.lock_catalog || []).forEach(l => {
+        if (l.id.includes(q) || l.label.toLowerCase().includes(q)) {
+          const on = STATE.admin.locks.includes(l.id);
+          items.push({ icon: on ? "lock" : "unlock", label: `Lock: ${stripEmoji(l.label)}`, sub: on ? "Tap to unlock" : "Tap to lock", fn: () => toggleLock(l.id, !on) });
+        }
+      });
+      [...STATE.admin.member_cmds, ...STATE.admin.admin_cmds].forEach(c => {
+        if (c.id.includes(q.replace(/^\//, "")) || c.label.toLowerCase().includes(q)) {
+          const off = STATE.admin.disabled_cmds.includes(c.id);
+          items.push({ icon: off ? "dotOff" : "dotOn", label: `/${c.id}`, sub: off ? "Tap to enable" : "Tap to disable", fn: () => toggleCmd(c.id, !off) });
+        }
+      });
+      (STATE.admin.reactions || []).forEach(r => {
+        if (r.trigger_word.includes(q)) {
+          items.push({ icon: "bolt", label: `Trigger: ${r.trigger_word}`, sub: "Open Word Reactions", fn: () => { switchView("studio"); openStudioSub("reacts"); } });
+        }
+      });
+
+      window._searchFns = items.slice(0, 8).map(x => x.fn);
+      pop.innerHTML = items.length ? items.slice(0, 8).map((it, idx) => `
+        <div class="list-row" style="margin-bottom:5px;" onclick="window._searchFns[${idx}]();clearQuickSearch();">
+          <div class="row" style="gap:9px;">
+            <span style="color:var(--accent);">${ic(it.icon, 15)}</span>
+            <div><b>${esc(it.label)}</b><div class="sub">${esc(it.sub)}</div></div>
+          </div>
+          <span style="color:var(--accent);font-size:12px;">Go ›</span>
+        </div>
+      `).join("") : `<div class="sub" style="padding:8px;">No matching member, lock, command, or module.</div>`;
+      pop.classList.add("open");
+    }
+
+    function clearQuickSearch() {
+      document.getElementById("quickSearchInp").value = "";
+      document.getElementById("clearSearchBtn").classList.add("hidden");
+      document.getElementById("searchPop").classList.remove("open");
+    }
+
+    /* =========================================
+       TELEGRAM DESKTOP RESULT.JSON PARSER
+       ========================================= */
+    function handleJsonUpload(ev) {
+      const file = ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(reader.result);
+          const msgs = Array.isArray(data.messages) ? data.messages : [];
+          const byUser = new Map();
+          const msgAuthor = new Map();
+          const duoMap = new Map();
+          const dayTotals = new Map();
+
+          for (const m of msgs) {
+            if (m.type !== "message" || !m.from_id) continue;
+            const fid = String(m.from_id);
+            if (!fid.startsWith("user")) continue;
+            const uid = Number(fid.replace("user", ""));
+            if (!uid) continue;
+            const name = m.from || `User ${uid}`;
+            msgAuthor.set(m.id, { uid, name });
+
+            const ts = m.date_unixtime ? Number(m.date_unixtime) * 1000 : Date.parse(m.date);
+            if (!Number.isFinite(ts)) continue;
+            const ist = new Date(ts + 19800000);
+            const dStr = ist.toISOString().slice(0, 10);
+            dayTotals.set(dStr, (dayTotals.get(dStr) || 0) + 1);
+
+            let rec = byUser.get(uid);
+            if (!rec) { rec = { user_id: uid, name, messages: 0, days: new Set() }; byUser.set(uid, rec); }
+            rec.messages++;
+            rec.name = name;
+            rec.days.add(dStr);
+
+            if (m.reply_to_message_id && msgAuthor.has(m.reply_to_message_id)) {
+              const target = msgAuthor.get(m.reply_to_message_id);
+              if (target.uid !== uid) {
+                const dk = `${uid}:${target.uid}`;
+                const prev = duoMap.get(dk) || { user_id: uid, target_id: target.uid, target_name: target.name, count: 0 };
+                prev.count++;
+                duoMap.set(dk, prev);
+              }
+            }
+          }
+
+          let busiestDay = { date: "", count: 0 };
+          dayTotals.forEach((cnt, d) => { if (cnt > busiestDay.count) busiestDay = { date: d, count: cnt }; });
+
+          const members = [];
+          byUser.forEach(r => {
+            const sorted = Array.from(r.days).sort();
+            let best = 0, cur = 0, prevMs = 0;
+            for (const ds of sorted) {
+              const ms = Date.parse(ds + "T00:00:00Z");
+              cur = (prevMs && (ms - prevMs) === 86400000) ? cur + 1 : 1;
+              if (cur > best) best = cur;
+              prevMs = ms;
+            }
+            members.push({
+              user_id: r.user_id, name: r.name, messages: r.messages,
+              current_streak: cur, longest_streak: best, last_date: sorted[sorted.length - 1] || ""
+            });
+          });
+
+          const duos = Array.from(duoMap.values()).sort((a, b) => b.count - a.count).slice(0, 1500);
+          PARSED_IMPORT = { members, busiest_day: busiestDay, duos };
+          document.getElementById("importSummary").textContent =
+            `Parsed ${members.length.toLocaleString()} members across ${msgs.length.toLocaleString()} messages. Busiest day: ${busiestDay.date || '—'} (${busiestDay.count} msgs).`;
+          document.getElementById("importPreview").classList.remove("hidden");
+          haptic("success");
+        } catch (err) {
+          haptic("error");
+          toast("Invalid Telegram result.json file.");
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    async function commitImport() {
+      if (!PARSED_IMPORT) return;
+      haptic("medium");
+      try {
+        toast("Importing history...");
+        const r = await api("/admin/import-history", "POST", { chat_id: ACTIVE_CHAT, ...PARSED_IMPORT });
+        haptic("success");
+        toast(`Imported ${r.imported} members!`);
+        PARSED_IMPORT = null;
+        document.getElementById("importPreview").classList.add("hidden");
+        loadBootstrap(ACTIVE_CHAT);
+      } catch (e) { haptic("error"); toast(e.message); }
+    }
+
+    /* =========================================
+       NAVIGATION & BOOT
+       ========================================= */
+    function switchView(v) {
+      haptic("select");
+      ACTIVE_VIEW = v;
+      document.querySelectorAll(".view").forEach(el => el.classList.add("hidden"));
+      const target = document.getElementById("view-" + v);
+      target.classList.remove("hidden");
+      target.style.animation = "none";
+      void target.offsetWidth;
+      target.style.animation = "";
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.v === v));
+      if (v === "studio" && ACTIVE_STUDIO_SUB) closeStudioSub(true);
+      moveDockPill();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    hydrateStaticIcons();
+    requestAnimationFrame(moveDockPill);
+    loadBootstrap();
+  </script>
+</body>
+</html>
