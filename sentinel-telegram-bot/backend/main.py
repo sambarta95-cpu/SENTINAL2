@@ -24,12 +24,23 @@ from backend.services.plugin_engine import PluginEngine
 
 from sentinel_db import SentinelDB
 from sentinel_disable import SentinelDisableManager
+from sentinel_features import (
+    FeaturesStore,
+    _make_log_forwarder,
+    create_features_api_router,
+    create_features_router,
+)
 from sentinel_gemini import SentinelAI, detect_language_offline
 from sentinel_handlers import SentinelFeatureHandlers
 from sentinel_miniapp_api import create_miniapp_router
 from sentinel_rose import SentinelRoseHandlers
 from sentinel_tags import sync_auto_tag
-from sentinel_ui import SentinelUIMiddleware, create_mod_actions_router, load_custom_emojis
+from sentinel_ui import (
+    SentinelUIMiddleware,
+    create_mod_actions_router,
+    load_custom_emojis,
+    register_log_forwarder,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 logger = logging.getLogger("sentinel")
@@ -44,6 +55,14 @@ sentinel_features = SentinelFeatureHandlers(sentinel_db, sentinel_ai)
 sentinel_rose = SentinelRoseHandlers(sentinel_db)
 disable_mgr = SentinelDisableManager(sentinel_db)
 
+_features_db_path = os.getenv(
+    "SENTINEL_FEATURES_DB",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "sentinel_features.db"),
+)
+features_store = FeaturesStore(_features_db_path)
+_seen_chats: set[int] = set()
+_features_router_ref = None
+
 bot = Bot(token=settings.BOT_TOKEN) if settings.BOT_TOKEN else None
 
 
@@ -56,6 +75,18 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
     active_bot: Bot = data["bot"]
 
     if event.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        if event.chat.id not in _seen_chats:
+            _seen_chats.add(event.chat.id)
+            try:
+                features_store.upsert_chat(
+                    event.chat.id,
+                    event.chat.title or f"Group {event.chat.id}",
+                    str(event.chat.type.value if hasattr(event.chat.type, "value") else event.chat.type),
+                    bool(getattr(event.chat, "is_forum", False)),
+                )
+            except Exception:
+                pass
+
         if not event.sender_chat and event.from_user and not event.from_user.is_bot:
             chat_id = event.chat.id
             user = event.from_user
@@ -84,8 +115,13 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
                 except Exception as exc:
                     logger.warning("Sentinel stat log skipped: %s", exc)
 
+                in_changes_session = bool(
+                    _features_router_ref
+                    and getattr(_features_router_ref, "has_session", None)
+                    and _features_router_ref.has_session(chat_id, user.id)
+                )
                 is_cmd = text.startswith("/") or text.lower() in {"rep list", "replist"}
-                if is_cmd:
+                if is_cmd or in_changes_session:
                     return await handler(event, data)
 
                 # Skip legacy abusive-language AI moderation if user is /approve OR if AI mod is OFF (default)
@@ -100,6 +136,8 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _features_router_ref
+
     await init_db()
     await sentinel_db.connect()
     logger.info("Database initialized (Sentinel stats, cards, tags & Rose admin suite ready).")
@@ -108,18 +146,24 @@ async def lifespan(app: FastAPI):
     plugin_engine = None
 
     if bot:
-        # Load custom emoji packs & attach global UI/button middleware
+        # Load Two-Tier emoji packs, global UI/button middleware, and Secondary Log forwarder
         bot.session.middleware(SentinelUIMiddleware())
         await load_custom_emojis(bot)
+        register_log_forwarder(_make_log_forwarder(features_store))
 
         dp = create_dispatcher()
         dp.include_router(create_mod_actions_router(sentinel_db))
 
-        # Register /disable, Sentinel, and Rose routers ahead of legacy handlers
+        # Register /disable, DM Greeter + /changes, Sentinel, and Rose routers ahead of legacy handlers
         dp.include_router(sentinel_rose.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
         dp.include_router(sentinel_features.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
+
+        _features_router_ref = create_features_router(features_store)
+        dp.include_router(_features_router_ref)
+        dp.sub_routers.insert(0, dp.sub_routers.pop())
+
         dp.include_router(disable_mgr.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
 
@@ -134,7 +178,11 @@ async def lifespan(app: FastAPI):
 
         async def _run_polling():
             logger.info("Starting Sentinel Telegram Bot polling...")
-            await dp.start_polling(bot, handle_signals=False)
+            await dp.start_polling(
+                bot,
+                handle_signals=False,
+                allowed_updates=dp.resolve_used_update_types(),
+            )
 
         bot_task = asyncio.create_task(_run_polling())
     else:
@@ -164,9 +212,11 @@ app.add_middleware(
 app.include_router(api_router)
 if bot:
     app.include_router(create_miniapp_router(db=sentinel_db, bot=bot, disable_mgr=disable_mgr))
+    app.include_router(create_features_api_router(features_store, bot))
 
 ROOT_DIR = os.path.dirname(os.path.dirname(__file__))
 DIST_DIR = os.path.join(ROOT_DIR, "miniapp", "dist")
+NO_CACHE_HEADERS = {"Cache-Control": "no-store, no-cache, must-revalidate"}
 
 
 @app.get("/sentinel-panel")
@@ -177,7 +227,7 @@ async def serve_sentinel_panel():
         os.path.join(ROOT_DIR, "miniapp_panel.html"),
     ):
         if os.path.isfile(p):
-            return FileResponse(p)
+            return FileResponse(p, headers=NO_CACHE_HEADERS)
     return HTMLResponse("<h3>Use the Import tab inside your Telegram Mini App Studio screen.</h3>")
 
 
@@ -195,5 +245,5 @@ async def serve_miniapp(full_path: str):
         os.path.join(DIST_DIR, "index.html"),
     ):
         if os.path.isfile(p):
-            return FileResponse(p)
+            return FileResponse(p, headers=NO_CACHE_HEADERS)
     return HTMLResponse("<h3>Sentinel Mini App index.html not found.</h3>", status_code=404)
