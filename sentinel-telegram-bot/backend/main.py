@@ -29,7 +29,7 @@ from sentinel_handlers import SentinelFeatureHandlers
 from sentinel_miniapp_api import create_miniapp_router
 from sentinel_rose import SentinelRoseHandlers
 from sentinel_tags import sync_auto_tag
-from sentinel_ui import SentinelUIMiddleware, load_custom_emojis
+from sentinel_ui import SentinelUIMiddleware, create_mod_actions_router, load_custom_emojis
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 logger = logging.getLogger("sentinel")
