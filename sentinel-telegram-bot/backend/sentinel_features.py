@@ -906,7 +906,13 @@ def create_features_router(store: FeaturesStore) -> Router:
 
         await cb.answer()
 
-    @router.message(F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}), F.text)
+    router.has_session = lambda cid, uid: bool(_get_session(cid, uid))
+
+    @router.message(
+        F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}),
+        F.text,
+        lambda m: bool(m.from_user and _get_session(m.chat.id, m.from_user.id)),
+    )
     async def on_changes_input(msg: Message):
         if not msg.from_user or not msg.text:
             return
