@@ -6,7 +6,7 @@ import re
 import time
 from typing import Any, Awaitable, Callable, Optional
 
-from aiogram import Bot, F, Routerimport asyncio
+from aiogram import Bot, F, Router
 import contextvars
 import html
 import logging
