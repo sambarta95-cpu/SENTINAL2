@@ -31,6 +31,7 @@ from sentinel_ui import (
     emojify_html,
     is_in_log_forward,
     register_log_forwarder,
+    resolve_command_alias,
     styled_button,
 )
 
@@ -43,12 +44,14 @@ DEFAULT_DM_TEXT = (
 
 DEFAULT_CHANGES_COMMANDS = [
     ("welcome", "Group Welcome Message"),
+    ("goodbye", "Group Goodbye Message"),
     ("rules", "Group Rules"),
-    ("info", "Member Info Card"),
+    ("info", "Info (/info, /id, /whois)"),
     ("help", "Help & Commands"),
-    ("warn", "Warning Notice"),
-    ("mute", "Mute Notice"),
-    ("ban", "Ban Notice"),
+    ("warn", "Warn (/warn, /dwarn, /swarn)"),
+    ("mute", "Mute (/mute, /dmute, /tmute, /smute)"),
+    ("ban", "Ban (/ban, /dban, /tban, /sban)"),
+    ("kick", "Kick (/kick, /dkick, /skick)"),
 ]
 
 VALID_STYLES = {"default", "primary", "success", "danger"}
@@ -328,7 +331,7 @@ class FeaturesStore:
     # --- /changes Custom Messages & Buttons ---
     @staticmethod
     def _clean_cmd(cmd: str) -> str:
-        return re.sub(r"[^a-z0-9_]", "", (cmd or "").strip().lower().lstrip("/"))[:32]
+        return resolve_command_alias(cmd)
 
     def list_changes(self, chat_id: int) -> list[dict[str, Any]]:
         with self._conn() as c:
