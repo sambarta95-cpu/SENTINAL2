@@ -113,6 +113,7 @@ async def lifespan(app: FastAPI):
         await load_custom_emojis(bot)
 
         dp = create_dispatcher()
+        dp.include_router(create_mod_actions_router(sentinel_db))
 
         # Register /disable, Sentinel, and Rose routers ahead of legacy handlers
         dp.include_router(sentinel_rose.router)
