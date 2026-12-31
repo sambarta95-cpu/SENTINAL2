@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from aiogram import Bot
 from aiogram.enums import ChatType
-from aiogram.types import Message
+from aiogram.types import ChatMemberUpdated, Message
 
 from backend.api.routes import router as api_router
 from backend.bot.setup import create_dispatcher
@@ -39,7 +39,11 @@ from sentinel_ui import (
     SentinelUIMiddleware,
     create_mod_actions_router,
     load_custom_emojis,
+    register_changes_provider,
     register_log_forwarder,
+    reset_command_context,
+    resolve_command_alias,
+    set_command_context,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
@@ -66,70 +70,137 @@ _features_router_ref = None
 bot = Bot(token=settings.BOT_TOKEN) if settings.BOT_TOKEN else None
 
 
+def _build_ctx(cmd: str, target_user, chat_title: str, admin_name: str = "Admin") -> dict:
+    return {
+        "cmd": resolve_command_alias(cmd),
+        "user_id": getattr(target_user, "id", 0) if target_user else 0,
+        "first_name": getattr(target_user, "first_name", "Member") if target_user else "Member",
+        "full_name": getattr(target_user, "full_name", "Member") if target_user else "Member",
+        "username": getattr(target_user, "username", None) if target_user else None,
+        "chat_title": chat_title or "this group",
+        "admin_name": admin_name or "Admin",
+    }
+
+
+async def sentinel_chat_member_middleware(handler, event: ChatMemberUpdated, data: dict):
+    """Attach welcome / goodbye context on chat_member join & leave updates."""
+    tok = None
+    if event.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        old_st = getattr(event.old_chat_member.status, "value", str(event.old_chat_member.status)).lower()
+        new_st = getattr(event.new_chat_member.status, "value", str(event.new_chat_member.status)).lower()
+        target = event.new_chat_member.user
+        if old_st in {"left", "kicked"} and new_st == "member":
+            tok = set_command_context(_build_ctx("welcome", target, event.chat.title or ""))
+        elif old_st in {"member", "restricted"} and new_st in {"left", "kicked"}:
+            tok = set_command_context(_build_ctx("goodbye", target, event.chat.title or ""))
+    try:
+        return await handler(event, data)
+    finally:
+        if tok is not None:
+            reset_command_context(tok)
+
+
 async def sentinel_message_middleware(handler, event: Message, data: dict):
     """
-    1. Logs member stats (skips bots & /ignore) and syncs Framed / Sleek auto-tags.
-    2. Runs Rose federation-ban enforcement, word blacklist, and custom /filter auto-replies.
-    3. Keeps abusive-language AI moderation OFF by default until toggled on via /aimod on.
+    1. Attaches live /changes context for commands (with alias grouping) and join/leave notices.
+    2. Logs member stats (skips bots & /ignore) and syncs Framed / Sleek auto-tags.
+    3. Runs Rose federation-ban enforcement, word blacklist, and custom /filter auto-replies.
     """
     active_bot: Bot = data["bot"]
 
     if event.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
-        if event.chat.id not in _seen_chats:
-            _seen_chats.add(event.chat.id)
+        chat_id = event.chat.id
+        chat_title = event.chat.title or f"Group {chat_id}"
+
+        if chat_id not in _seen_chats:
+            _seen_chats.add(chat_id)
             try:
                 features_store.upsert_chat(
-                    event.chat.id,
-                    event.chat.title or f"Group {event.chat.id}",
+                    chat_id,
+                    chat_title,
                     str(event.chat.type.value if hasattr(event.chat.type, "value") else event.chat.type),
                     bool(getattr(event.chat, "is_forum", False)),
                 )
             except Exception:
                 pass
 
-        if not event.sender_chat and event.from_user and not event.from_user.is_bot:
-            chat_id = event.chat.id
-            user = event.from_user
+        # Service-message Welcome / Goodbye context
+        if event.new_chat_members:
+            target = next((u for u in event.new_chat_members if not u.is_bot), event.new_chat_members[0])
+            tok = set_command_context(_build_ctx("welcome", target, chat_title))
+            try:
+                return await handler(event, data)
+            finally:
+                reset_command_context(tok)
 
-            # Run Rose checks (fban, word blacklist, custom /filter replies)
-            moderated = await sentinel_rose.check_incoming_message(event, active_bot)
-            if moderated:
-                return None
+        if event.left_chat_member:
+            tok = set_command_context(_build_ctx("goodbye", event.left_chat_member, chat_title))
+            try:
+                return await handler(event, data)
+            finally:
+                reset_command_context(tok)
 
-            # Record live message stats + background Framed / Sleek auto-tag sync
-            if not await sentinel_db.is_ignored(chat_id, user.id):
-                text = (event.text or event.caption or "").strip()
-                msg_type = sentinel_features._classify_msg_type(event)
-                lang = detect_language_offline(text) if text else msg_type.capitalize()
-                try:
-                    await sentinel_db.record_live_message(
-                        chat_id=chat_id,
-                        user_id=user.id,
-                        display_name=user.full_name,
-                        username=user.username or "",
-                        tg_message_id=event.message_id,
-                        msg_type=msg_type,
-                        language=lang,
+        text = (event.text or event.caption or "").strip()
+        cmd_tok = None
+        if text.startswith("/"):
+            raw_cmd = text.split()[0].lstrip("/").split("@")[0].lower()
+            replied_user = (
+                event.reply_to_message.from_user
+                if event.reply_to_message and event.reply_to_message.from_user
+                else None
+            )
+            target_user = replied_user or event.from_user
+            actor_name = (
+                event.from_user.full_name
+                if event.from_user
+                else (event.sender_chat.title if event.sender_chat else "Admin")
+            )
+            cmd_tok = set_command_context(_build_ctx(raw_cmd, target_user, chat_title, actor_name))
+
+        try:
+            if not event.sender_chat and event.from_user and not event.from_user.is_bot:
+                user = event.from_user
+
+                moderated = await sentinel_rose.check_incoming_message(event, active_bot)
+                if moderated:
+                    return None
+
+                if not await sentinel_db.is_ignored(chat_id, user.id):
+                    msg_type = sentinel_features._classify_msg_type(event)
+                    lang = detect_language_offline(text) if text else msg_type.capitalize()
+                    try:
+                        await sentinel_db.record_live_message(
+                            chat_id=chat_id,
+                            user_id=user.id,
+                            display_name=user.full_name,
+                            username=user.username or "",
+                            tg_message_id=event.message_id,
+                            msg_type=msg_type,
+                            language=lang,
+                        )
+                        asyncio.create_task(sync_auto_tag(active_bot, sentinel_db, chat_id, user.id))
+                    except Exception as exc:
+                        logger.warning("Sentinel stat log skipped: %s", exc)
+
+                    in_changes_session = bool(
+                        _features_router_ref
+                        and getattr(_features_router_ref, "has_session", None)
+                        and _features_router_ref.has_session(chat_id, user.id)
                     )
-                    asyncio.create_task(sync_auto_tag(active_bot, sentinel_db, chat_id, user.id))
-                except Exception as exc:
-                    logger.warning("Sentinel stat log skipped: %s", exc)
+                    is_cmd = text.startswith("/") or text.lower() in {"rep list", "replist"}
+                    if is_cmd or in_changes_session:
+                        return await handler(event, data)
 
-                in_changes_session = bool(
-                    _features_router_ref
-                    and getattr(_features_router_ref, "has_session", None)
-                    and _features_router_ref.has_session(chat_id, user.id)
-                )
-                is_cmd = text.startswith("/") or text.lower() in {"rep list", "replist"}
-                if is_cmd or in_changes_session:
-                    return await handler(event, data)
+                    if await sentinel_db.is_approved(chat_id, user.id):
+                        return None
+                    chat_cfg = await sentinel_db.get_chat_settings(chat_id)
+                    if not chat_cfg.get("ai_mod_enabled", False):
+                        return None
 
-                # Skip legacy abusive-language AI moderation if user is /approve OR if AI mod is OFF (default)
-                if await sentinel_db.is_approved(chat_id, user.id):
-                    return None
-                chat_cfg = await sentinel_db.get_chat_settings(chat_id)
-                if not chat_cfg.get("ai_mod_enabled", False):
-                    return None
+            return await handler(event, data)
+        finally:
+            if cmd_tok is not None:
+                reset_command_context(cmd_tok)
 
     return await handler(event, data)
 
@@ -146,15 +217,14 @@ async def lifespan(app: FastAPI):
     plugin_engine = None
 
     if bot:
-        # Load Two-Tier emoji packs, global UI/button middleware, and Secondary Log forwarder
         bot.session.middleware(SentinelUIMiddleware())
         await load_custom_emojis(bot)
         register_log_forwarder(_make_log_forwarder(features_store))
+        register_changes_provider(features_store.get_change)
 
         dp = create_dispatcher()
         dp.include_router(create_mod_actions_router(sentinel_db))
 
-        # Register /disable, DM Greeter + /changes, Sentinel, and Rose routers ahead of legacy handlers
         dp.include_router(sentinel_rose.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
         dp.include_router(sentinel_features.router)
@@ -167,9 +237,9 @@ async def lifespan(app: FastAPI):
         dp.include_router(disable_mgr.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
 
-        # Outer middlewares: /disable enforcement + live message/moderation pipeline
         dp.message.outer_middleware.register(disable_mgr.middleware())
         dp.message.outer_middleware.register(sentinel_message_middleware)
+        dp.chat_member.outer_middleware.register(sentinel_chat_member_middleware)
 
         plugin_engine = PluginEngine(bot)
         setattr(bot, "plugin_engine", plugin_engine)
