@@ -1,8 +1,10 @@
+import asyncio
+import contextvars
 import html
 import logging
 import re
 import time
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from aiogram import Bot, F, Router
 from aiogram.client.session.middlewares.base import (
@@ -31,19 +33,26 @@ from aiogram.types import (
 
 log = logging.getLogger("sentinel.ui")
 
-# Loaded strictly in this order — FIRST match wins for 100% consistency across restarts.
-EMOJI_PACKS = [
+# =========================================================
+# TWO-TIER EMOJI ARCHITECTURE
+# Tier 1 (Expressive): Headers, alerts, custom admin messages
+# Tier 2 (Outline):    Tree metadata rows & inline buttons
+# =========================================================
+PREM_PACKS = [
     "ZEROX_660_by_TgEmodziBot",
     "AmeyEmoji_by_fStikBot",
     "MajorVerification",
     "Moonmurf",
+]
+
+OUTLINE_PACKS = [
     "st_icons_v2_by_salesbot",
 ]
 
-# Optional manual pins: {"🔇": "5368324170671202286"} to lock a specific icon
-EMOJI_OVERRIDES: dict[str, str] = {}
+# Optional manual pins: {"🔇": "5368324170671202286"}
+PREM_OVERRIDES: dict[str, str] = {}
+OUTLINE_OVERRIDES: dict[str, str] = {}
 
-# Fallback aliases so buttons always grab an outline icon from your 5 packs
 EMOJI_FALLBACKS: dict[str, tuple[str, ...]] = {
     "➖": ("➖", "⛔", "✖", "❌"),
     "🔇": ("🔇", "🔕", "🤐", "🔈"),
@@ -58,10 +67,13 @@ EMOJI_FALLBACKS: dict[str, tuple[str, ...]] = {
     "⚙": ("⚙", "🎛", "🛠", "💎"),
     "🏆": ("🏆", "👑", "⭐"),
     "👤": ("👤", "👥", "🪪"),
+    "📝": ("📝", "📋", "💬", "📌"),
     "💎": ("💎", "⭐", "✨"),
+    "🔗": ("🔗", "🌐", "↗", "➡"),
+    "💬": ("💬", "📩", "✉", "📝"),
+    "📌": ("📌", "📍", "🔖", "⭐"),
 }
 
-# Keyword -> outline emoji icon for buttons that don't already include an emoji
 BUTTON_KEYWORD_ICONS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("remove warn", "unwarn"), "➖"),
     (("unmute",), "🔊"),
@@ -70,16 +82,21 @@ BUTTON_KEYWORD_ICONS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("ban", "kick", "fban"), "🚫"),
     (("warn",), "⚠"),
     (("unapprove", "demote"), "✖"),
-    (("approve", "verify", "confirm", "enable"), "✅"),
+    (("approve", "verify", "confirm", "enable", "accept"), "✅"),
     (("unlock",), "🔓"),
     (("lock",), "🔒"),
     (("delete", "clear", "trash"), "🗑"),
     (("close", "dismiss", "cancel"), "✖"),
     (("panel", "studio", "settings", "manage", "mini app"), "⚙"),
     (("rank", "board", "top", "leaderboard"), "🏆"),
+    (("rules", "guide", "info", "help"), "📝"),
+    (("join", "channel", "group", "link", "website", "open"), "🔗"),
 )
 
-EMOJI_MAP: dict[str, str] = {}
+PREM_MAP: dict[str, str] = {}
+OUTLINE_MAP: dict[str, str] = {}
+EMOJI_MAP: dict[str, str] = {}  # Combined union for backward compatibility
+
 _EMOJI_RE: Optional[re.Pattern] = None
 _HTML_OR_EMOJI_RE: Optional[re.Pattern] = None
 
@@ -88,6 +105,23 @@ _TARGET_ID_PATTERNS = (
     re.compile(r'<code>(\d{5,15})</code>'),
     re.compile(r'\bID[:\s#]+(\d{5,15})\b', re.IGNORECASE),
 )
+
+# Secondary Log Group hook (wired by sentinel_features.py)
+LogForwarderFn = Callable[[Bot, TelegramMethod[Any], Any], Awaitable[None]]
+_LOG_FORWARDER: Optional[LogForwarderFn] = None
+_IN_LOG_FORWARD: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "sentinel_in_log_forward", default=False
+)
+
+
+def register_log_forwarder(fn: Optional[LogForwarderFn]) -> None:
+    """Register the async Secondary Log Group forwarder called after group sends."""
+    global _LOG_FORWARDER
+    _LOG_FORWARDER = fn
+
+
+def is_in_log_forward() -> bool:
+    return _IN_LOG_FORWARD.get()
 
 
 def _norm(e: str) -> str:
@@ -99,28 +133,42 @@ def _supports_button_styles() -> bool:
     return "style" in fields and "icon_custom_emoji_id" in fields
 
 
-async def load_custom_emojis(bot: Bot) -> int:
-    """Fetch all configured custom emoji packs once at boot (first match wins)."""
-    global _EMOJI_RE, _HTML_OR_EMOJI_RE
-    EMOJI_MAP.clear()
-
-    for k, cid in EMOJI_OVERRIDES.items():
-        nk = _norm(k)
-        if nk and cid:
-            EMOJI_MAP[nk] = str(cid)
-
-    loaded_packs = 0
-    for pack_name in EMOJI_PACKS:
+async def _load_pack_list(bot: Bot, packs: list[str], target: dict[str, str]) -> int:
+    loaded = 0
+    for pack_name in packs:
         try:
             ss = await bot.get_sticker_set(pack_name)
-            loaded_packs += 1
+            loaded += 1
             for s in ss.stickers:
                 cid = getattr(s, "custom_emoji_id", None)
                 em = _norm(getattr(s, "emoji", "") or "")
-                if cid and em and em not in EMOJI_MAP:
-                    EMOJI_MAP[em] = str(cid)
+                if cid and em and em not in target:
+                    target[em] = str(cid)
         except Exception as e:
             log.warning("Could not load emoji pack %s: %s", pack_name, e)
+    return loaded
+
+
+async def load_custom_emojis(bot: Bot) -> int:
+    """Load expressive premium packs and monochrome outline packs into separate tiers."""
+    global _EMOJI_RE, _HTML_OR_EMOJI_RE
+    PREM_MAP.clear()
+    OUTLINE_MAP.clear()
+    EMOJI_MAP.clear()
+
+    for k, cid in PREM_OVERRIDES.items():
+        if _norm(k) and cid:
+            PREM_MAP[_norm(k)] = str(cid)
+    for k, cid in OUTLINE_OVERRIDES.items():
+        if _norm(k) and cid:
+            OUTLINE_MAP[_norm(k)] = str(cid)
+
+    loaded_prem = await _load_pack_list(bot, PREM_PACKS, PREM_MAP)
+    loaded_out = await _load_pack_list(bot, OUTLINE_PACKS, OUTLINE_MAP)
+
+    # Combined map prioritizes expressive for general text, filling gaps with outline
+    EMOJI_MAP.update(OUTLINE_MAP)
+    EMOJI_MAP.update(PREM_MAP)
 
     if EMOJI_MAP:
         variants = [re.escape(k) + "\ufe0f?" for k in EMOJI_MAP]
@@ -132,37 +180,53 @@ async def load_custom_emojis(bot: Bot) -> int:
             re.DOTALL,
         )
 
+    total_packs = len(PREM_PACKS) + len(OUTLINE_PACKS)
     log.info(
-        "Loaded %d unique custom emojis from %d/%d packs. Native colored buttons: %s",
+        "Loaded Two-Tier Emojis (%d prem, %d outline, %d unique) from %d/%d packs. Native buttons: %s",
+        len(PREM_MAP),
+        len(OUTLINE_MAP),
         len(EMOJI_MAP),
-        loaded_packs,
-        len(EMOJI_PACKS),
+        loaded_prem + loaded_out,
+        total_packs,
         "ENABLED" if _supports_button_styles() else "DISABLED (upgrade aiogram>=3.25.0)",
     )
     return len(EMOJI_MAP)
 
 
-def get_emoji_id(emoji: str) -> Optional[str]:
+def get_emoji_id(emoji: str, *, tier: str = "prem") -> Optional[str]:
+    """Lookup custom_emoji_id cleanly within the requested visual tier."""
     nk = _norm(emoji)
-    if nk in EMOJI_MAP:
-        return EMOJI_MAP[nk]
+    if not nk:
+        return None
+
+    primary = OUTLINE_MAP if tier == "outline" else PREM_MAP
+    secondary = PREM_MAP if tier == "outline" else OUTLINE_MAP
+
+    if nk in primary:
+        return primary[nk]
     for alt in EMOJI_FALLBACKS.get(nk, ()):
-        cid = EMOJI_MAP.get(_norm(alt))
+        cid = primary.get(_norm(alt))
+        if cid:
+            return cid
+    if nk in secondary:
+        return secondary[nk]
+    for alt in EMOJI_FALLBACKS.get(nk, ()):
+        cid = secondary.get(_norm(alt))
         if cid:
             return cid
     return None
 
 
-def ce(emoji: str) -> str:
-    """Return <tg-emoji> tag for a standard emoji if loaded, else the standard emoji."""
-    cid = get_emoji_id(emoji)
+def ce(emoji: str, *, tier: str = "prem") -> str:
+    """Return <tg-emoji> tag for a standard emoji using the requested visual tier."""
+    cid = get_emoji_id(emoji, tier=tier)
     if cid:
         return f'<tg-emoji emoji-id="{cid}">{emoji}</tg-emoji>'
     return emoji
 
 
-def emojify_html(text: str) -> str:
-    """Replace standard emojis in HTML text with custom <tg-emoji> tags safely."""
+def emojify_html(text: str, *, tier: str = "prem") -> str:
+    """Replace standard emojis in HTML text with <tg-emoji> tags without breaking existing tags."""
     if not text or not _HTML_OR_EMOJI_RE:
         return text
 
@@ -170,7 +234,7 @@ def emojify_html(text: str) -> str:
         if m.group(1):
             return m.group(1)
         raw = m.group(2)
-        cid = EMOJI_MAP.get(_norm(raw))
+        cid = get_emoji_id(raw, tier=tier)
         if not cid:
             return raw
         return f'<tg-emoji emoji-id="{cid}">{raw}</tg-emoji>'
@@ -180,20 +244,20 @@ def emojify_html(text: str) -> str:
 
 def _infer_button_style(label: str) -> Optional[str]:
     low = label.lower()
-    if any(w in low for w in ("unban", "unmute", "approve", "enable", "confirm", "verify")):
+    if any(w in low for w in ("unban", "unmute", "approve", "enable", "confirm", "verify", "accept")):
         return "success"
     if any(w in low for w in ("ban", "kick", "delete", "clear", "demote", "unapprove", "unlock all", "unlock everything")):
         return "danger"
     if any(w in low for w in ("remove warn", "unwarn", "warn", "panel", "mini app", "open", "save", "sync", "rank")):
         return "primary"
-    return None  # Default dark translucent button (matches "Mute")
+    return None
 
 
 def _infer_button_icon(label: str) -> Optional[str]:
     low = label.lower()
     for keys, em in BUTTON_KEYWORD_ICONS:
         if any(k in low for k in keys):
-            return get_emoji_id(em)
+            return get_emoji_id(em, tier="outline")
     return None
 
 
@@ -204,16 +268,73 @@ def styled_button(
     style: Optional[str] = None,
     **kwargs: Any,
 ) -> InlineKeyboardButton:
-    """Create an InlineKeyboardButton with native color style and outline custom emoji icon."""
-    icon_id = get_emoji_id(emoji) if emoji else _infer_button_icon(text)
+    """Create an InlineKeyboardButton with native color style and monochrome outline icon."""
+    icon_id = get_emoji_id(emoji, tier="outline") if emoji else _infer_button_icon(text)
+    clean_style = style if style in {"primary", "success", "danger"} else None
+
     if _supports_button_styles():
         if icon_id:
             kwargs["icon_custom_emoji_id"] = icon_id
-        if style in {"primary", "success", "danger"}:
-            kwargs["style"] = style
+        if clean_style:
+            kwargs["style"] = clean_style
     elif emoji and not text.startswith(emoji):
         text = f"{emoji} {text}"
     return InlineKeyboardButton(text=text, **kwargs)
+
+
+def build_custom_keyboard(
+    buttons: list[dict[str, Any]],
+    *,
+    chat_id: int = 0,
+    scope: str = "dm",
+) -> Optional[InlineKeyboardMarkup]:
+    """
+    Build a styled InlineKeyboardMarkup from saved button specs (shared by DM Greeter & /changes).
+    Each button dict:
+      {
+        "text": "Rules",
+        "type": "url" | "popup" | "message",
+        "value": "https://t.me/..." or "Message text shown on tap",
+        "style": "primary" | "success" | "danger" | "default",
+        "emoji": "📌",
+        "row": 0
+      }
+    """
+    if not buttons:
+        return None
+
+    rows_map: dict[int, list[InlineKeyboardButton]] = {}
+    for idx, spec in enumerate(buttons[:12]):
+        label = str(spec.get("text") or "").strip()[:48]
+        if not label:
+            continue
+        btype = str(spec.get("type") or "url").lower()
+        val = str(spec.get("value") or "").strip()
+        style = str(spec.get("style") or "default").lower()
+        emoji = str(spec.get("emoji") or "").strip() or None
+        row_idx = int(spec.get("row", idx // 2))
+
+        if btype == "url":
+            if not re.match(r"^(https?://|tg://)", val, re.IGNORECASE):
+                continue
+            btn = styled_button(
+                label,
+                emoji=emoji or "🔗",
+                style=None if style == "default" else style,
+                url=val,
+            )
+        else:
+            # Normal popup alert or follow-up message handled by sentinel_features.py (cbtn:*)
+            btn = styled_button(
+                label,
+                emoji=emoji or "💬",
+                style=None if style == "default" else style,
+                callback_data=f"cbtn:{scope}:{chat_id}:{idx}",
+            )
+        rows_map.setdefault(row_idx, []).append(btn)
+
+    keyboard = [rows_map[k] for k in sorted(rows_map) if rows_map[k]]
+    return InlineKeyboardMarkup(inline_keyboard=keyboard) if keyboard else None
 
 
 def _enhance_markup(markup: Any) -> Any:
@@ -235,7 +356,7 @@ def _enhance_markup(markup: Any) -> Any:
                 if _EMOJI_RE:
                     m = _EMOJI_RE.match(txt)
                     if m:
-                        cid = EMOJI_MAP.get(_norm(m.group(0)))
+                        cid = get_emoji_id(m.group(0), tier="outline")
                         rest = txt[m.end():].lstrip()
                         if cid and rest:
                             data["text"] = rest
@@ -266,10 +387,9 @@ def _enhance_markup(markup: Any) -> Any:
 
 
 # =========================================================
-# CONTEXTUAL ACTION KEYBOARDS (Auto-Attached to Commands)
+# CONTEXTUAL ACTION KEYBOARDS
 # =========================================================
 def mod_action_keyboard(target_id: int, *, show_remove_warn: bool = True) -> InlineKeyboardMarkup:
-    """Matches screenshot bar: Remove warn (primary), Mute (dark), Ban (danger)."""
     row = []
     if show_remove_warn:
         row.append(styled_button("Remove warn", emoji="➖", style="primary", callback_data=f"smod:unwarn:{target_id}"))
@@ -327,7 +447,6 @@ def _is_group_chat(chat_id: Any) -> bool:
 
 
 def _infer_contextual_markup(text: str, bot_id: Optional[int]) -> Optional[InlineKeyboardMarkup]:
-    """Infer the right moderation button bar when a command sends a message without buttons."""
     plain = re.sub(r"<[^>]+>", " ", text or "").lower()
     if any(skip in plain for skip in ("removed warning", "warns cleared", "has been unmuted", "has been unbanned", "unlocked all")):
         return None
@@ -356,11 +475,24 @@ def _infer_contextual_markup(text: str, bot_id: Optional[int]) -> Optional[Inlin
     return None
 
 
+async def _run_log_forward_safe(bot: Bot, method: TelegramMethod[Any], result: Any) -> None:
+    if not _LOG_FORWARDER:
+        return
+    token = _IN_LOG_FORWARD.set(True)
+    try:
+        await _LOG_FORWARDER(bot, method, result)
+    except Exception as e:
+        log.debug("Secondary log forward skipped: %s", e)
+    finally:
+        _IN_LOG_FORWARD.reset(token)
+
+
 class SentinelUIMiddleware(BaseRequestMiddleware):
-    """Globally applies custom emojis, colored buttons, and contextual command action bars."""
+    """Applies Two-Tier Emojis, colored outline buttons, contextual bars & Secondary Log forwarding."""
 
     _TEXT_METHODS = (SendMessage, EditMessageText)
     _CAPTION_METHODS = (SendPhoto, SendDocument, SendAnimation, SendVideo, EditMessageCaption)
+    _SEND_METHODS = (SendMessage, SendPhoto, SendDocument, SendAnimation, SendVideo)
     _MARKUP_METHODS = (
         SendMessage,
         EditMessageText,
@@ -387,20 +519,20 @@ class SentinelUIMiddleware(BaseRequestMiddleware):
 
         raw_text = getattr(method, "text", None) or getattr(method, "caption", None) or ""
 
-        # 1. Auto-emojify built-in HTML messages without raw entities
+        # 1. Two-Tier Emojify: expressive premium emojis in message bodies (preserving existing <tg-emoji>)
         if is_html and EMOJI_MAP:
             if isinstance(method, self._TEXT_METHODS):
                 if getattr(method, "text", None) and not getattr(method, "entities", None):
-                    new_txt = emojify_html(method.text)
+                    new_txt = emojify_html(method.text, tier="prem")
                     if new_txt != method.text:
                         updates["text"] = new_txt
             elif isinstance(method, self._CAPTION_METHODS):
                 if getattr(method, "caption", None) and not getattr(method, "caption_entities", None):
-                    new_cap = emojify_html(method.caption)
+                    new_cap = emojify_html(method.caption, tier="prem")
                     if new_cap != method.caption:
                         updates["caption"] = new_cap
 
-        # 2. Auto-attach contextual action bar on group command responses that lack buttons
+        # 2. Contextual action bar & outline-icon button styling
         rm = getattr(method, "reply_markup", None)
         if isinstance(method, SendMessage) and rm is None and _is_group_chat(getattr(method, "chat_id", None)):
             inferred_rm = _infer_contextual_markup(raw_text, getattr(bot, "id", None))
@@ -411,22 +543,32 @@ class SentinelUIMiddleware(BaseRequestMiddleware):
             if new_rm is not rm:
                 updates["reply_markup"] = new_rm
 
-        if not updates:
-            return await make_request(bot, method)
-
-        patched = method.model_copy(update=updates)
+        patched = method.model_copy(update=updates) if updates else method
         try:
-            return await make_request(bot, patched)
+            result = await make_request(bot, patched)
         except TelegramBadRequest as e:
             err = str(e).lower()
-            if any(k in err for k in ("custom_emoji", "emoji", "button", "style", "can't parse entities")):
+            if updates and any(k in err for k in ("custom_emoji", "emoji", "button", "style", "can't parse entities")):
                 log.warning("SentinelUI fallback retry (%s): %s", type(method).__name__, e)
-                return await make_request(bot, method)
-            raise
+                result = await make_request(bot, method)
+            else:
+                raise
+
+        # 3. Non-blocking Secondary Log Group forwarding (anti-loop protected)
+        if (
+            _LOG_FORWARDER is not None
+            and not _IN_LOG_FORWARD.get()
+            and isinstance(method, self._SEND_METHODS)
+            and _is_group_chat(getattr(method, "chat_id", None))
+        ):
+            asyncio.create_task(_run_log_forward_safe(bot, patched, result))
+
+        return result
 
 
 # =========================================================
-# MODERATION CARD FORMATTER (Matches Screenshot Layout)
+# TWO-TIER MODERATION CARD FORMATTER
+# Expressive header emoji + uniform monochrome outline tree
 # =========================================================
 def progress_blocks(current: int, maximum: int) -> str:
     cur = max(0, min(current, maximum))
@@ -449,17 +591,17 @@ def format_mod_card(
     mention = f'<a href="tg://user?id={target_id}">{safe_target}</a>'
 
     lines = [
-        f"{ce(title_emoji)} <b>{html.escape(title)}</b>{bar}",
-        f"┌ {ce('👤')} {mention} <code>{target_id}</code>",
+        f"{ce(title_emoji, tier='prem')} <b>{html.escape(title)}</b>{bar}",
+        f"┌ {ce('👤', tier='outline')} {mention} <code>{target_id}</code>",
     ]
     if reason:
-        lines.append(f"├ {ce('📝')} {html.escape(reason)}")
-    lines.append(f"└ {ce('💎')} By: {safe_actor}")
+        lines.append(f"├ {ce('📝', tier='outline')} {html.escape(reason)}")
+    lines.append(f"└ {ce('💎', tier='outline')} By: {safe_actor}")
     return "\n".join(lines)
 
 
 # =========================================================
-# ONE-TAP BUTTON CALLBACK ROUTER (smod:*)
+# ONE-TAP MOD ACTION CALLBACK ROUTER (smod:*)
 # =========================================================
 async def _is_chat_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
     try:
@@ -510,7 +652,7 @@ def create_mod_actions_router(sentinel_db: Any) -> Router:
             ok, _ = await _call_db_first(sentinel_db, ("clear_locks", "unlock_all", "reset_locks"), chat_id)
             if ok:
                 await cb.message.edit_text(
-                    f"{ce('🔓')} <b>Unlocked all group locks</b>\n└ {ce('💎')} By: {html.escape(actor.full_name)}",
+                    f"{ce('🔓', tier='prem')} <b>Unlocked all group locks</b>\n└ {ce('💎', tier='outline')} By: {html.escape(actor.full_name)}",
                     parse_mode=ParseMode.HTML,
                 )
                 return await cb.answer("All locks cleared.")
@@ -519,7 +661,6 @@ def create_mod_actions_router(sentinel_db: Any) -> Router:
         if not uid:
             return await cb.answer("Invalid target.", show_alert=True)
 
-        # Fetch target name cleanly for the updated card
         target_name = f"User {uid}"
         try:
             tm = await bot.get_chat_member(chat_id, uid)
@@ -584,7 +725,7 @@ def create_mod_actions_router(sentinel_db: Any) -> Router:
                 return await cb.answer("Member unbanned.")
 
             if action == "unwarn":
-                ok, res = await _call_db_first(
+                ok, _ = await _call_db_first(
                     sentinel_db,
                     ("remove_warn", "remove_last_warn", "unwarn", "decrement_warn", "reset_warns", "clear_warns"),
                     chat_id,
@@ -598,7 +739,7 @@ def create_mod_actions_router(sentinel_db: Any) -> Router:
                 return await cb.answer("Warning removed." if ok else "Updated.")
 
             if action == "warn":
-                ok, count = await _call_db_first(
+                _, count = await _call_db_first(
                     sentinel_db,
                     ("add_warn", "warn_user", "increment_warn"),
                     chat_id,
