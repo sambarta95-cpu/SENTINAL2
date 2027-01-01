@@ -23,6 +23,7 @@ from aiogram.types import (
     User,
 )
 from sentinel_db import SentinelDB, calc_level
+from sentinel_ui import update_command_context
 
 
 def _parse_id_set(env_name: str) -> set[int]:
@@ -1244,6 +1245,15 @@ class SentinelRoseHandlers:
         auto_delete_sec: int = 0,
         preview_prefix: str = "",
     ) -> None:
+        update_command_context(
+            user_id=target_id or 0,
+            first_name=(target_name or "Member").split()[0],
+            full_name=target_name or "Member",
+            reason=reason or "",
+            duration=duration or "",
+            warns=warns,
+            limit=limit,
+        )
         custom = await self.db.get_custom_reply(message.chat.id, cmd_name)
         sticker_id = (custom.get("sticker_id") or "").strip() if custom else ""
         raw_tpl = (custom.get("text_html") or "").strip() if custom else ""
@@ -1950,7 +1960,7 @@ class SentinelRoseHandlers:
                 pass
             await callback.answer("Resolved!")
 
-        @r.callback_query(F.data.startswith("smod:"))
+        @r.callback_query(F.data.in_({"smod:home", "smod:trep", "smod:winc", "smod:wdec", "smod:noop"}))
         async def cb_mod_studio(callback: CallbackQuery, bot: Bot):
             if not callback.message or not callback.from_user:
                 return
@@ -2492,7 +2502,7 @@ class SentinelRoseHandlers:
                 return
 
         # ===== @TGDNAbot-STYLE /info =====
-        @r.message(Command("info"), grp)
+        @r.message(Command("info", "id", "whois"), grp)
         async def cmd_info(message: Message, bot: Bot):
             chat_id = message.chat.id
             uid, tg_user, err_msg = await self._resolve_info_target(message, bot)
