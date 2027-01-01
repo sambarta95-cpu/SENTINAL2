@@ -99,7 +99,7 @@ CMD_ALIASES: dict[str, str] = {
 
 NEVER_DISABLEABLE = {
     "disable", "enable", "disabled", "disableable",
-    "change", "grantadmin", "revokeadmin", "approvedadmins", "aimod", "start", "help",
+    "change", "changes", "grantadmin", "revokeadmin", "approvedadmins", "aimod", "start", "help",
 }
 
 ADMIN_PING_RE = re.compile(r"(?<!\w)@admins?(?!\w)", re.IGNORECASE)
