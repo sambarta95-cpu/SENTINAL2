@@ -444,18 +444,13 @@ def create_miniapp_router(
 
         if req.demote:
             try:
-                await bot.promote_chat_member(
-                    chat_id=req.chat_id,
-                    user_id=req.user_id,
-                    can_manage_chat=False,
-                    can_delete_messages=False,
-                    can_restrict_members=False,
-                    can_pin_messages=False,
-                    can_invite_users=False,
-                    can_manage_video_chats=False,
-                    can_promote_members=False,
-                    can_change_info=False,
-                )
+                try:
+                await bot.promote_chat_member(chat_id=req.chat_id, user_id=req.user_id, **payload)
+            except TypeError:
+                payload.pop("can_manage_tags", None)
+                await bot.promote_chat_member(chat_id=req.chat_id, user_id=req.user_id, **payload)
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=f"Telegram rejected rights update: {e}")
             except Exception as e:
                 raise HTTPException(status_code=400, detail=f"Demote failed: {e}")
             return {"ok": True, "message": f"Demoted {req.display_name}."}
