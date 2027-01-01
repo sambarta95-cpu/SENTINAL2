@@ -961,6 +961,20 @@ class SentinelDB:
             """, chat_id, user_id, reason or "")
             return int(val)
 
+    async def decrement_manual_warn(self, chat_id: int, user_id: int) -> int:
+        async with self.pool.acquire() as conn:
+            val = await conn.fetchval("""
+                UPDATE sentinel_warns
+                SET count = GREATEST(0, count - 1), updated_at = NOW()
+                WHERE chat_id=$1 AND user_id=$2
+                RETURNING count
+            """, chat_id, user_id)
+            rem = int(val or 0)
+            if rem <= 0:
+                await conn.execute("DELETE FROM sentinel_warns WHERE chat_id=$1 AND user_id=$2", chat_id, user_id)
+                return 0
+            return rem
+
     async def reset_manual_warns(self, chat_id: int, user_id: int) -> None:
         async with self.pool.acquire() as conn:
             await conn.execute("DELETE FROM sentinel_warns WHERE chat_id=$1 AND user_id=$2", chat_id, user_id)
