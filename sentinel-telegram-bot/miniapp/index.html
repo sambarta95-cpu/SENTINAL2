@@ -1920,7 +1920,12 @@
         renderDmBuilder();
         renderChangesBuilder();
         renderLogGroupUI();
-      } catch (_) {}
+        if (STATE && STATE.admin) {
+          const gbCh = (STUDIO_EXT.changes || []).find(x => x.cmd_name === "goodbye");
+          const gbEl = document.getElementById("goodbyeTxt");
+          if (gbEl && !gbEl.value && gbCh && gbCh.message_html) gbEl.value = gbCh.message_html;
+        }
+      } catch (e) { toast("Studio sync: " + e.message); }
     }
 
     function renderAll() {
@@ -1931,7 +1936,7 @@
 
       document.querySelectorAll(".admin-only").forEach(el => el.classList.toggle("hidden", !isAdmin));
       document.getElementById("pulseStrip").classList.toggle("hidden", !isAdmin || !STATE.admin);
-      document.getElementById("floatingSearchWrap").classList.toggle("hidden", !isAdmin || !STATE.admin);
+      document.getElementById("floatingSearchWrap").classList.toggle("hidden", !isAdmin || !STATE.admin || !!ACTIVE_STUDIO_SUB);
 
       const chats = STATE.chats || [];
       const activeObj = chats.find(c => c.chat_id === ACTIVE_CHAT) || chats[0];
@@ -3081,7 +3086,7 @@
       void target.offsetWidth;
       target.style.animation = "";
       document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.v === v));
-      if (v === "studio" && ACTIVE_STUDIO_SUB) closeStudioSub(true);
+      if (ACTIVE_STUDIO_SUB) closeStudioSub(true);
       moveDockPill();
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
