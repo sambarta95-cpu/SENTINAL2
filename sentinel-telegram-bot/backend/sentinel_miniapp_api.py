@@ -467,6 +467,9 @@ def create_miniapp_router(
             payload = {k: bool(v) for k, v in req.rights.items() if k in allowed_keys}
             try:
                 await bot.promote_chat_member(chat_id=req.chat_id, user_id=req.user_id, **payload)
+            except TypeError:
+                payload.pop("can_manage_tags", None)
+                await bot.promote_chat_member(chat_id=req.chat_id, user_id=req.user_id, **payload)
             except Exception as e:
                 raise HTTPException(status_code=400, detail=f"Telegram rejected rights update: {e}")
 
