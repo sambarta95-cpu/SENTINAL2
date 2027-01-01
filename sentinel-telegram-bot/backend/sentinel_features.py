@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import hmac
 import html
@@ -6,7 +5,6 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import time
 from typing import Any, Optional
 from urllib.parse import parse_qsl
@@ -21,6 +19,7 @@ from aiogram.types import (
     ChatMemberUpdated,
     InlineKeyboardMarkup,
     Message,
+    User,
 )
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -28,10 +27,16 @@ from pydantic import BaseModel, Field
 from sentinel_ui import (
     build_custom_keyboard,
     ce,
+    clear_chat_command,
     emojify_html,
+    enter_log_forward,
+    exit_log_forward,
     is_in_log_forward,
+    register_changes_provider,
     register_log_forwarder,
+    reset_command_context,
     resolve_command_alias,
+    set_command_context,
     styled_button,
 )
 
@@ -54,70 +59,150 @@ DEFAULT_CHANGES_COMMANDS = [
     ("kick", "Kick (/kick, /dkick, /skick)"),
 ]
 
+# Built-in commands that already have their own handler in sentinel_rose / sentinel_handlers / disable_mgr
+BUILTIN_HANDLED_CMDS = {
+    "ban", "unban", "mute", "unmute", "warn", "resetwarns", "kick", "kickme",
+    "fban", "unfban", "fbanlist", "info", "id", "whois", "infoemoji",
+    "welcome", "setwelcome", "cleanwelcome", "goodbye", "setgoodbye", "cleanservice",
+    "change", "changes", "disable", "enable", "disabled", "disableable",
+    "rank", "card", "setbio", "lb", "daily", "weekly", "monthly", "rep", "replist",
+    "quote", "q", "approve", "unapprove", "ignore", "unignore", "setstats",
+    "lock", "unlock", "locks", "report", "reports", "pin", "unpin", "unpinall",
+    "promote", "demote", "adminlist", "admins", "staff", "settag",
+    "react", "reacts", "unreact", "rmreact", "filter", "stop", "filters",
+    "addblock", "rmblock", "blacklist", "blacklistmode", "del", "purge", "spurge",
+    "grantadmin", "revokeadmin", "approvedadmins", "aimod", "start",
+}
+
 VALID_STYLES = {"default", "primary", "success", "danger"}
 VALID_BTN_TYPES = {"url", "popup", "message"}
 
 
+def _parse_id_set(env_name: str) -> set[int]:
+    raw = os.getenv(env_name, "")
+    return {int(x.strip()) for x in raw.split(",") if x.strip().lstrip("-").isdigit()}
+
+
 # =========================================================
-# PERSISTENT SQLITE STORE (Zero Extra Dependencies)
+# PERSISTENT POSTGRESQL STORE + SYNC WRITE-THROUGH CACHE
 # =========================================================
 class FeaturesStore:
-    def __init__(self, db_path: str):
-        self.db_path = db_path
-        self._init_db()
+    def __init__(self, sentinel_db: Any):
+        self.db = sentinel_db
+        self._dm_cache: dict[int, dict[str, Any]] = {}
+        self._log_cache: dict[int, dict[str, Any]] = {}
+        self._changes_cache: dict[int, dict[str, dict[str, Any]]] = {}
+        self._chats_cache: dict[int, dict[str, Any]] = {}
 
-    def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=15)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        return conn
+    async def init(self) -> None:
+        pool = getattr(self.db, "pool", None)
+        if not pool:
+            log.warning("FeaturesStore initialized without PostgreSQL pool — using memory cache only.")
+            return
 
-    def _init_db(self) -> None:
-        parent = os.path.dirname(self.db_path)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        with self._conn() as c:
-            c.executescript(
+        async with pool.acquire() as conn:
+            await conn.execute(
                 """
+                ALTER TABLE sentinel_known_chats
+                    ADD COLUMN IF NOT EXISTS is_forum BOOLEAN NOT NULL DEFAULT FALSE;
+
                 CREATE TABLE IF NOT EXISTS sentinel_dm_greeter (
-                    chat_id INTEGER PRIMARY KEY,
-                    enabled_join_request INTEGER DEFAULT 0,
-                    enabled_join INTEGER DEFAULT 0,
-                    auto_approve INTEGER DEFAULT 0,
-                    message_html TEXT DEFAULT '',
-                    buttons_json TEXT DEFAULT '[]',
-                    updated_at INTEGER DEFAULT 0
+                    chat_id BIGINT PRIMARY KEY,
+                    enabled_join_request BOOLEAN NOT NULL DEFAULT FALSE,
+                    enabled_join BOOLEAN NOT NULL DEFAULT FALSE,
+                    auto_approve BOOLEAN NOT NULL DEFAULT FALSE,
+                    message_html TEXT NOT NULL DEFAULT '',
+                    buttons_json TEXT NOT NULL DEFAULT '[]',
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
 
                 CREATE TABLE IF NOT EXISTS sentinel_log_links (
-                    chat_id INTEGER PRIMARY KEY,
-                    enabled INTEGER DEFAULT 0,
-                    log_chat_id INTEGER DEFAULT NULL,
-                    log_chat_title TEXT DEFAULT '',
-                    topic_id INTEGER DEFAULT NULL,
-                    filters_json TEXT DEFAULT '{"moderation":true,"commands":true,"joins":true,"settings":true}',
-                    updated_at INTEGER DEFAULT 0
+                    chat_id BIGINT PRIMARY KEY,
+                    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                    log_chat_id BIGINT DEFAULT NULL,
+                    log_chat_title TEXT NOT NULL DEFAULT '',
+                    topic_id BIGINT DEFAULT NULL,
+                    filters_json TEXT NOT NULL DEFAULT '{"moderation":true,"commands":true,"joins":true,"settings":true}',
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
 
                 CREATE TABLE IF NOT EXISTS sentinel_changes_cfg (
-                    chat_id INTEGER NOT NULL,
+                    chat_id BIGINT NOT NULL,
                     cmd_name TEXT NOT NULL,
-                    message_html TEXT DEFAULT '',
-                    buttons_json TEXT DEFAULT '[]',
-                    enabled INTEGER DEFAULT 1,
-                    updated_at INTEGER DEFAULT 0,
+                    message_html TEXT NOT NULL DEFAULT '',
+                    buttons_json TEXT NOT NULL DEFAULT '[]',
+                    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     PRIMARY KEY (chat_id, cmd_name)
-                );
-
-                CREATE TABLE IF NOT EXISTS sentinel_known_chats (
-                    chat_id INTEGER PRIMARY KEY,
-                    title TEXT DEFAULT '',
-                    chat_type TEXT DEFAULT 'supergroup',
-                    is_forum INTEGER DEFAULT 0,
-                    updated_at INTEGER DEFAULT 0
                 );
                 """
             )
+            await self._warm_cache(conn)
+
+        log.info(
+            "FeaturesStore synced from PostgreSQL (%d chats, %d DM configs, %d log links, %d custom cmds).",
+            len(self._chats_cache),
+            len(self._dm_cache),
+            len(self._log_cache),
+            sum(len(v) for v in self._changes_cache.values()),
+        )
+
+    async def _warm_cache(self, conn: Any) -> None:
+        self._dm_cache.clear()
+        self._log_cache.clear()
+        self._changes_cache.clear()
+        self._chats_cache.clear()
+
+        for r in await conn.fetch("SELECT chat_id, title, is_forum FROM sentinel_known_chats ORDER BY updated_at DESC"):
+            cid = int(r["chat_id"])
+            if cid < 0:
+                self._chats_cache[cid] = {
+                    "chat_id": cid,
+                    "title": r["title"] or f"Group {cid}",
+                    "chat_type": "supergroup",
+                    "is_forum": bool(r["is_forum"]),
+                }
+
+        for r in await conn.fetch("SELECT * FROM sentinel_dm_greeter"):
+            try:
+                btns = json.loads(r["buttons_json"] or "[]")
+            except Exception:
+                btns = []
+            self._dm_cache[int(r["chat_id"])] = {
+                "enabled_join_request": bool(r["enabled_join_request"]),
+                "enabled_join": bool(r["enabled_join"]),
+                "auto_approve": bool(r["auto_approve"]),
+                "message_html": r["message_html"] or DEFAULT_DM_TEXT,
+                "buttons": btns,
+            }
+
+        default_filters = {"moderation": True, "commands": True, "joins": True, "settings": True}
+        for r in await conn.fetch("SELECT * FROM sentinel_log_links"):
+            try:
+                flt = {**default_filters, **json.loads(r["filters_json"] or "{}")}
+            except Exception:
+                flt = dict(default_filters)
+            self._log_cache[int(r["chat_id"])] = {
+                "enabled": bool(r["enabled"]),
+                "log_chat_id": int(r["log_chat_id"]) if r["log_chat_id"] is not None else None,
+                "log_chat_title": r["log_chat_title"] or "",
+                "topic_id": int(r["topic_id"]) if r["topic_id"] is not None else None,
+                "filters": flt,
+            }
+
+        for r in await conn.fetch("SELECT * FROM sentinel_changes_cfg"):
+            cid = int(r["chat_id"])
+            cmd = resolve_command_alias(r["cmd_name"])
+            try:
+                btns = json.loads(r["buttons_json"] or "[]")
+            except Exception:
+                btns = []
+            self._changes_cache.setdefault(cid, {})[cmd] = {
+                "cmd_name": cmd,
+                "message_html": r["message_html"] or "",
+                "buttons": btns,
+                "enabled": bool(r["enabled"]),
+            }
 
     @staticmethod
     def _clean_buttons(buttons: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -152,69 +237,65 @@ class FeaturesStore:
             )
         return cleaned
 
-    # --- Known Chats (for Log Group Dropdown) ---
-    def upsert_chat(self, chat_id: int, title: str, chat_type: str = "supergroup", is_forum: bool = False) -> None:
+    @staticmethod
+    def _clean_cmd(cmd: str) -> str:
+        return resolve_command_alias(cmd)
+
+    # --- Known Chats (Shared with sentinel_known_chats) ---
+    async def upsert_chat(
+        self, chat_id: int, title: str, username: str = "", is_forum: bool = False
+    ) -> None:
         if chat_id >= 0:
             return
-        with self._conn() as c:
-            c.execute(
-                """
-                INSERT INTO sentinel_known_chats (chat_id, title, chat_type, is_forum, updated_at)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(chat_id) DO UPDATE SET
-                    title=excluded.title,
-                    chat_type=excluded.chat_type,
-                    is_forum=excluded.is_forum,
-                    updated_at=excluded.updated_at
-                """,
-                (chat_id, title or f"Group {chat_id}", chat_type, int(bool(is_forum)), int(time.time())),
-            )
+        self._chats_cache[int(chat_id)] = {
+            "chat_id": int(chat_id),
+            "title": title or f"Group {chat_id}",
+            "chat_type": "supergroup",
+            "is_forum": bool(is_forum),
+        }
+        pool = getattr(self.db, "pool", None)
+        if pool:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO sentinel_known_chats (chat_id, title, username, is_forum, updated_at)
+                    VALUES ($1, $2, $3, $4, NOW())
+                    ON CONFLICT (chat_id) DO UPDATE SET
+                        title = EXCLUDED.title,
+                        username = COALESCE(NULLIF(EXCLUDED.username, ''), sentinel_known_chats.username),
+                        is_forum = EXCLUDED.is_forum,
+                        updated_at = NOW()
+                    """,
+                    int(chat_id),
+                    title or f"Group {chat_id}",
+                    username or "",
+                    bool(is_forum),
+                )
 
-    def remove_chat(self, chat_id: int) -> None:
-        with self._conn() as c:
-            c.execute("DELETE FROM sentinel_known_chats WHERE chat_id = ?", (chat_id,))
+    async def remove_chat(self, chat_id: int) -> None:
+        self._chats_cache.pop(int(chat_id), None)
 
     def list_known_chats(self, exclude_chat_id: Optional[int] = None) -> list[dict[str, Any]]:
-        with self._conn() as c:
-            rows = c.execute(
-                "SELECT chat_id, title, chat_type, is_forum FROM sentinel_known_chats ORDER BY updated_at DESC"
-            ).fetchall()
         return [
-            {
-                "chat_id": int(r["chat_id"]),
-                "title": r["title"],
-                "chat_type": r["chat_type"],
-                "is_forum": bool(r["is_forum"]),
-            }
-            for r in rows
-            if exclude_chat_id is None or int(r["chat_id"]) != int(exclude_chat_id)
+            dict(v)
+            for cid, v in self._chats_cache.items()
+            if exclude_chat_id is None or int(cid) != int(exclude_chat_id)
         ]
 
     # --- DM Greeter ---
     def get_dm_greeter(self, chat_id: int) -> dict[str, Any]:
-        with self._conn() as c:
-            r = c.execute("SELECT * FROM sentinel_dm_greeter WHERE chat_id = ?", (chat_id,)).fetchone()
-        if not r:
-            return {
-                "enabled_join_request": False,
-                "enabled_join": False,
-                "auto_approve": False,
-                "message_html": DEFAULT_DM_TEXT,
-                "buttons": [],
-            }
-        try:
-            btns = json.loads(r["buttons_json"] or "[]")
-        except Exception:
-            btns = []
+        cached = self._dm_cache.get(int(chat_id))
+        if cached:
+            return {**cached, "buttons": list(cached.get("buttons") or [])}
         return {
-            "enabled_join_request": bool(r["enabled_join_request"]),
-            "enabled_join": bool(r["enabled_join"]),
-            "auto_approve": bool(r["auto_approve"]),
-            "message_html": r["message_html"] or DEFAULT_DM_TEXT,
-            "buttons": btns,
+            "enabled_join_request": False,
+            "enabled_join": False,
+            "auto_approve": False,
+            "message_html": DEFAULT_DM_TEXT,
+            "buttons": [],
         }
 
-    def save_dm_greeter(self, chat_id: int, data: dict[str, Any]) -> dict[str, Any]:
+    async def save_dm_greeter(self, chat_id: int, data: dict[str, Any]) -> dict[str, Any]:
         cur = self.get_dm_greeter(chat_id)
         merged = {
             "enabled_join_request": bool(data.get("enabled_join_request", cur["enabled_join_request"])),
@@ -223,58 +304,47 @@ class FeaturesStore:
             "message_html": str(data.get("message_html", cur["message_html"])).strip() or DEFAULT_DM_TEXT,
             "buttons": self._clean_buttons(data["buttons"]) if "buttons" in data else cur["buttons"],
         }
-        with self._conn() as c:
-            c.execute(
-                """
-                INSERT INTO sentinel_dm_greeter
-                    (chat_id, enabled_join_request, enabled_join, auto_approve, message_html, buttons_json, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(chat_id) DO UPDATE SET
-                    enabled_join_request=excluded.enabled_join_request,
-                    enabled_join=excluded.enabled_join,
-                    auto_approve=excluded.auto_approve,
-                    message_html=excluded.message_html,
-                    buttons_json=excluded.buttons_json,
-                    updated_at=excluded.updated_at
-                """,
-                (
-                    chat_id,
-                    int(merged["enabled_join_request"]),
-                    int(merged["enabled_join"]),
-                    int(merged["auto_approve"]),
+        self._dm_cache[int(chat_id)] = merged
+        pool = getattr(self.db, "pool", None)
+        if pool:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO sentinel_dm_greeter
+                        (chat_id, enabled_join_request, enabled_join, auto_approve, message_html, buttons_json, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, NOW())
+                    ON CONFLICT (chat_id) DO UPDATE SET
+                        enabled_join_request = EXCLUDED.enabled_join_request,
+                        enabled_join = EXCLUDED.enabled_join,
+                        auto_approve = EXCLUDED.auto_approve,
+                        message_html = EXCLUDED.message_html,
+                        buttons_json = EXCLUDED.buttons_json,
+                        updated_at = NOW()
+                    """,
+                    int(chat_id),
+                    merged["enabled_join_request"],
+                    merged["enabled_join"],
+                    merged["auto_approve"],
                     merged["message_html"],
                     json.dumps(merged["buttons"]),
-                    int(time.time()),
-                ),
-            )
-        return merged
+                )
+        return self.get_dm_greeter(chat_id)
 
     # --- Secondary Log Group ---
     def get_log_link(self, chat_id: int) -> dict[str, Any]:
         default_filters = {"moderation": True, "commands": True, "joins": True, "settings": True}
-        with self._conn() as c:
-            r = c.execute("SELECT * FROM sentinel_log_links WHERE chat_id = ?", (chat_id,)).fetchone()
-        if not r:
-            return {
-                "enabled": False,
-                "log_chat_id": None,
-                "log_chat_title": "",
-                "topic_id": None,
-                "filters": default_filters,
-            }
-        try:
-            flt = {**default_filters, **json.loads(r["filters_json"] or "{}")}
-        except Exception:
-            flt = default_filters
+        cached = self._log_cache.get(int(chat_id))
+        if cached:
+            return {**cached, "filters": {**default_filters, **(cached.get("filters") or {})}}
         return {
-            "enabled": bool(r["enabled"]),
-            "log_chat_id": int(r["log_chat_id"]) if r["log_chat_id"] is not None else None,
-            "log_chat_title": r["log_chat_title"] or "",
-            "topic_id": int(r["topic_id"]) if r["topic_id"] is not None else None,
-            "filters": flt,
+            "enabled": False,
+            "log_chat_id": None,
+            "log_chat_title": "",
+            "topic_id": None,
+            "filters": default_filters,
         }
 
-    def save_log_link(self, chat_id: int, data: dict[str, Any]) -> dict[str, Any]:
+    async def save_log_link(self, chat_id: int, data: dict[str, Any]) -> dict[str, Any]:
         cur = self.get_log_link(chat_id)
         log_chat_id = data.get("log_chat_id", cur["log_chat_id"])
         if log_chat_id in ("", 0):
@@ -294,102 +364,76 @@ class FeaturesStore:
         enabled = bool(data.get("enabled", cur["enabled"])) if log_chat_id else False
         title = str(data.get("log_chat_title", cur["log_chat_title"]) or "")
 
-        with self._conn() as c:
-            c.execute(
-                """
-                INSERT INTO sentinel_log_links
-                    (chat_id, enabled, log_chat_id, log_chat_title, topic_id, filters_json, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(chat_id) DO UPDATE SET
-                    enabled=excluded.enabled,
-                    log_chat_id=excluded.log_chat_id,
-                    log_chat_title=excluded.log_chat_title,
-                    topic_id=excluded.topic_id,
-                    filters_json=excluded.filters_json,
-                    updated_at=excluded.updated_at
-                """,
-                (
-                    chat_id,
-                    int(enabled),
+        saved = {
+            "enabled": enabled,
+            "log_chat_id": log_chat_id,
+            "log_chat_title": title,
+            "topic_id": topic_id,
+            "filters": filters,
+        }
+        self._log_cache[int(chat_id)] = saved
+        pool = getattr(self.db, "pool", None)
+        if pool:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO sentinel_log_links
+                        (chat_id, enabled, log_chat_id, log_chat_title, topic_id, filters_json, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, NOW())
+                    ON CONFLICT (chat_id) DO UPDATE SET
+                        enabled = EXCLUDED.enabled,
+                        log_chat_id = EXCLUDED.log_chat_id,
+                        log_chat_title = EXCLUDED.log_chat_title,
+                        topic_id = EXCLUDED.topic_id,
+                        filters_json = EXCLUDED.filters_json,
+                        updated_at = NOW()
+                    """,
+                    int(chat_id),
+                    enabled,
                     log_chat_id,
                     title,
                     topic_id,
                     json.dumps(filters),
-                    int(time.time()),
-                ),
-            )
+                )
         return self.get_log_link(chat_id)
 
     def is_any_log_destination(self, chat_id: int) -> bool:
-        with self._conn() as c:
-            r = c.execute(
-                "SELECT 1 FROM sentinel_log_links WHERE enabled = 1 AND log_chat_id = ? LIMIT 1",
-                (chat_id,),
-            ).fetchone()
-        return r is not None
+        cid = int(chat_id)
+        return any(
+            v.get("enabled") and v.get("log_chat_id") == cid
+            for v in self._log_cache.values()
+        )
 
-    # --- /changes Custom Messages & Buttons ---
-    @staticmethod
-    def _clean_cmd(cmd: str) -> str:
-        return resolve_command_alias(cmd)
-
+    # --- /changes Custom Messages & Buttons (Sync Reads for Middleware) ---
     def list_changes(self, chat_id: int) -> list[dict[str, Any]]:
-        with self._conn() as c:
-            rows = c.execute(
-                "SELECT * FROM sentinel_changes_cfg WHERE chat_id = ? ORDER BY cmd_name ASC",
-                (chat_id,),
-            ).fetchall()
-        saved = {}
-        for r in rows:
-            try:
-                btns = json.loads(r["buttons_json"] or "[]")
-            except Exception:
-                btns = []
-            saved[r["cmd_name"]] = {
-                "cmd_name": r["cmd_name"],
-                "message_html": r["message_html"] or "",
-                "buttons": btns,
-                "enabled": bool(r["enabled"]),
-            }
-
+        saved = self._changes_cache.get(int(chat_id), {})
         out = []
         seen = set()
         for cmd, desc in DEFAULT_CHANGES_COMMANDS:
             seen.add(cmd)
-            item = saved.get(
-                cmd,
-                {"cmd_name": cmd, "message_html": "", "buttons": [], "enabled": True},
+            raw = saved.get(cmd)
+            item = (
+                {**raw, "buttons": list(raw.get("buttons") or [])}
+                if raw
+                else {"cmd_name": cmd, "message_html": "", "buttons": [], "enabled": True}
             )
             item["label"] = desc
             out.append(item)
 
-        for cmd, item in saved.items():
+        for cmd, raw in sorted(saved.items()):
             if cmd not in seen:
-                item["label"] = f"Custom /{cmd}"
+                item = {**raw, "buttons": list(raw.get("buttons") or []), "label": f"Custom /{cmd}"}
                 out.append(item)
         return out
 
     def get_change(self, chat_id: int, cmd_name: str) -> dict[str, Any]:
         cmd = self._clean_cmd(cmd_name)
-        with self._conn() as c:
-            r = c.execute(
-                "SELECT * FROM sentinel_changes_cfg WHERE chat_id = ? AND cmd_name = ?",
-                (chat_id, cmd),
-            ).fetchone()
-        if not r:
-            return {"cmd_name": cmd, "message_html": "", "buttons": [], "enabled": True}
-        try:
-            btns = json.loads(r["buttons_json"] or "[]")
-        except Exception:
-            btns = []
-        return {
-            "cmd_name": cmd,
-            "message_html": r["message_html"] or "",
-            "buttons": btns,
-            "enabled": bool(r["enabled"]),
-        }
+        raw = self._changes_cache.get(int(chat_id), {}).get(cmd)
+        if raw:
+            return {**raw, "buttons": list(raw.get("buttons") or [])}
+        return {"cmd_name": cmd, "message_html": "", "buttons": [], "enabled": True}
 
-    def save_change(self, chat_id: int, cmd_name: str, data: dict[str, Any]) -> dict[str, Any]:
+    async def save_change(self, chat_id: int, cmd_name: str, data: dict[str, Any]) -> dict[str, Any]:
         cmd = self._clean_cmd(cmd_name)
         if not cmd:
             raise ValueError("Invalid command name.")
@@ -397,29 +441,50 @@ class FeaturesStore:
         msg_html = str(data.get("message_html", cur["message_html"]))
         buttons = self._clean_buttons(data["buttons"]) if "buttons" in data else cur["buttons"]
         enabled = bool(data.get("enabled", cur["enabled"]))
-        with self._conn() as c:
-            c.execute(
-                """
-                INSERT INTO sentinel_changes_cfg (chat_id, cmd_name, message_html, buttons_json, enabled, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(chat_id, cmd_name) DO UPDATE SET
-                    message_html=excluded.message_html,
-                    buttons_json=excluded.buttons_json,
-                    enabled=excluded.enabled,
-                    updated_at=excluded.updated_at
-                """,
-                (chat_id, cmd, msg_html, json.dumps(buttons), int(enabled), int(time.time())),
-            )
+
+        item = {
+            "cmd_name": cmd,
+            "message_html": msg_html,
+            "buttons": buttons,
+            "enabled": enabled,
+        }
+        self._changes_cache.setdefault(int(chat_id), {})[cmd] = item
+        pool = getattr(self.db, "pool", None)
+        if pool:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO sentinel_changes_cfg (chat_id, cmd_name, message_html, buttons_json, enabled, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, NOW())
+                    ON CONFLICT (chat_id, cmd_name) DO UPDATE SET
+                        message_html = EXCLUDED.message_html,
+                        buttons_json = EXCLUDED.buttons_json,
+                        enabled = EXCLUDED.enabled,
+                        updated_at = NOW()
+                    """,
+                    int(chat_id),
+                    cmd,
+                    msg_html,
+                    json.dumps(buttons),
+                    enabled,
+                )
         return self.get_change(chat_id, cmd)
 
-    def delete_change(self, chat_id: int, cmd_name: str) -> None:
+    async def delete_change(self, chat_id: int, cmd_name: str) -> None:
         cmd = self._clean_cmd(cmd_name)
-        with self._conn() as c:
-            c.execute("DELETE FROM sentinel_changes_cfg WHERE chat_id = ? AND cmd_name = ?", (chat_id, cmd))
+        self._changes_cache.get(int(chat_id), {}).pop(cmd, None)
+        pool = getattr(self.db, "pool", None)
+        if pool:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "DELETE FROM sentinel_changes_cfg WHERE chat_id = $1 AND cmd_name = $2",
+                    int(chat_id),
+                    cmd,
+                )
 
 
 # =========================================================
-# TEMPLATE RENDERING & SECONDARY LOG FORWARDING
+# TEMPLATE RENDERING, DM GREETER HELPER & LOG FORWARDER
 # =========================================================
 def render_template(
     template: str,
@@ -436,10 +501,12 @@ def render_template(
     mention = f'<a href="tg://user?id={user_id}">{safe_full}</a>'
     handle = f"@{html.escape(username)}" if username else mention
 
-    rendered = (template or DEFAULT_DM_TEXT)
+    rendered = template or DEFAULT_DM_TEXT
     for k, v in (
         ("{mention}", mention),
         ("{first_name}", safe_first),
+        ("{first}", safe_first),
+        ("{fullname}", safe_full),
         ("{name}", safe_full),
         ("{user}", mention),
         ("{username}", handle),
@@ -448,6 +515,34 @@ def render_template(
     ):
         rendered = rendered.replace(k, v)
     return emojify_html(rendered, tier="prem")
+
+
+async def send_member_join_dm_if_enabled(
+    bot: Bot, store: FeaturesStore, chat_id: int, chat_title: str, user: User
+) -> None:
+    """Called from main.py's chat_member middleware so sentinel_rose is never blocked."""
+    cfg = store.get_dm_greeter(chat_id)
+    if not cfg["enabled_join"]:
+        return
+    body = render_template(
+        cfg["message_html"],
+        user_id=user.id,
+        first_name=user.first_name,
+        full_name=user.full_name,
+        username=user.username,
+        chat_title=chat_title or "the group",
+    )
+    kb = build_custom_keyboard(cfg["buttons"], chat_id=chat_id, scope="dm")
+    try:
+        await bot.send_message(
+            chat_id=user.id,
+            text=body,
+            parse_mode=ParseMode.HTML,
+            reply_markup=kb,
+            disable_web_page_preview=True,
+        )
+    except (TelegramForbiddenError, TelegramBadRequest):
+        pass
 
 
 def _classify_log_category(text: str) -> str:
@@ -465,10 +560,12 @@ def _make_log_forwarder(store: FeaturesStore):
     async def forward_to_secondary_log(bot: Bot, method: Any, result: Any) -> None:
         if is_in_log_forward():
             return
-        src_chat_id = getattr(method, "chat_id", None)
-        if not isinstance(src_chat_id, int) or src_chat_id >= 0:
+        raw_cid = getattr(method, "chat_id", None)
+        try:
+            src_chat_id = int(raw_cid) if raw_cid is not None else 0
+        except (TypeError, ValueError):
             return
-        if store.is_any_log_destination(src_chat_id):
+        if src_chat_id >= 0 or store.is_any_log_destination(src_chat_id):
             return
 
         cfg = store.get_log_link(src_chat_id)
@@ -500,7 +597,6 @@ def _make_log_forwarder(store: FeaturesStore):
                 **kwargs,
             )
         except TelegramBadRequest:
-            # Fallback if main group restricts forwarding (protect_content)
             try:
                 await bot.copy_message(
                     chat_id=dest_chat_id,
@@ -523,38 +619,44 @@ async def _send_direct_log(bot: Bot, store: FeaturesStore, src_chat_id: int, cat
     kwargs: dict[str, Any] = {"parse_mode": ParseMode.HTML}
     if cfg["topic_id"]:
         kwargs["message_thread_id"] = int(cfg["topic_id"])
+    tok = enter_log_forward()
     try:
         await bot.send_message(int(cfg["log_chat_id"]), text_html, **kwargs)
     except Exception as e:
         log.debug("Direct log send failed: %s", e)
+    finally:
+        exit_log_forward(tok)
 
 
 # =========================================================
-# BOT ROUTER: DM GREETER, cbtn:* BUTTONS & /changes BUILDER
+# SHARED ADMIN PERMISSION CHECK
 # =========================================================
-def _resolve_db_path(sentinel_db: Any) -> str:
-    for attr in ("db_path", "path", "sqlite_path", "database_path"):
-        val = getattr(sentinel_db, attr, None)
-        if isinstance(val, str) and val.strip():
-            return val
-    return os.getenv("DATABASE_PATH") or os.getenv("DB_PATH") or "sentinel.db"
-
-
-async def _is_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
-    owner_env = os.getenv("OWNER_ID") or os.getenv("BOT_OWNER_ID") or ""
-    if owner_env.isdigit() and int(owner_env) == int(user_id):
+async def _is_admin(bot: Bot, sentinel_db: Any, chat_id: int, user_id: int) -> bool:
+    owners = _parse_id_set("OWNER_ID") | _parse_id_set("AUTHORIZED_IDS")
+    if int(user_id) in owners:
         return True
     try:
         m = await bot.get_chat_member(chat_id, user_id)
         st = getattr(m.status, "value", str(m.status)).lower()
-        return st in {"creator", "administrator"}
+        if st in {"creator", "administrator"}:
+            return True
     except Exception:
-        return False
+        pass
+    if sentinel_db and callable(getattr(sentinel_db, "is_rose_admin", None)):
+        try:
+            return bool(await sentinel_db.is_rose_admin(chat_id, user_id))
+        except Exception:
+            pass
+    return False
 
 
-def create_features_router(store: FeaturesStore) -> Router:
-    router = Router(name="sentinel_features")
-    # Clean lightweight editor session: (chat_id, user_id) -> {"mode": ..., "cmd": ..., "draft": ..., "exp": ts}
+# =========================================================
+# BOT ROUTER: DM JOIN REQUESTS, cbtn:*, /changes & CUSTOM CMDS
+# =========================================================
+def create_features_router(store: FeaturesStore, sentinel_db: Any = None) -> Router:
+    router = Router(name="sentinel_studio_features")
+    register_changes_provider(store.get_change)
+
     pending_edit: dict[tuple[int, int], dict[str, Any]] = {}
 
     def _get_session(chat_id: int, user_id: int) -> Optional[dict[str, Any]]:
@@ -566,7 +668,15 @@ def create_features_router(store: FeaturesStore) -> Router:
             return None
         return s
 
-    # --- Track groups where Sentinel is added/active for the Mini App Log Group picker ---
+    router.has_session = lambda cid, uid: bool(_get_session(cid, uid))
+
+    def _extract_cmd(msg: Message) -> str:
+        txt = (msg.text or "").strip()
+        if not txt.startswith("/"):
+            return ""
+        return resolve_command_alias(txt.split()[0].lstrip("/").split("@")[0])
+
+    # --- Track bot membership for the Mini App Log Group picker ---
     @router.my_chat_member()
     async def on_bot_membership(event: ChatMemberUpdated):
         chat = event.chat
@@ -574,12 +684,12 @@ def create_features_router(store: FeaturesStore) -> Router:
             return
         new_st = getattr(event.new_chat_member.status, "value", str(event.new_chat_member.status)).lower()
         if new_st in {"left", "kicked"}:
-            store.remove_chat(chat.id)
+            await store.remove_chat(chat.id)
         else:
-            store.upsert_chat(
+            await store.upsert_chat(
                 chat.id,
                 chat.title or f"Group {chat.id}",
-                str(chat.type.value if hasattr(chat.type, "value") else chat.type),
+                chat.username or "",
                 bool(getattr(chat, "is_forum", False)),
             )
 
@@ -588,7 +698,12 @@ def create_features_router(store: FeaturesStore) -> Router:
     async def on_join_request(req: ChatJoinRequest, bot: Bot):
         chat = req.chat
         user = req.from_user
-        store.upsert_chat(chat.id, chat.title or f"Group {chat.id}", "supergroup", bool(getattr(chat, "is_forum", False)))
+        await store.upsert_chat(
+            chat.id,
+            chat.title or f"Group {chat.id}",
+            chat.username or "",
+            bool(getattr(chat, "is_forum", False)),
+        )
 
         cfg = store.get_dm_greeter(chat.id)
         if not cfg["enabled_join_request"]:
@@ -633,45 +748,6 @@ def create_features_router(store: FeaturesStore) -> Router:
         )
         await _send_direct_log(bot, store, chat.id, "joins", log_card)
 
-    # --- DM Greeter: Regular Group Join ---
-    @router.chat_member()
-    async def on_member_join(event: ChatMemberUpdated, bot: Bot):
-        chat = event.chat
-        if chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
-            return
-        old_st = getattr(event.old_chat_member.status, "value", str(event.old_chat_member.status)).lower()
-        new_st = getattr(event.new_chat_member.status, "value", str(event.new_chat_member.status)).lower()
-        if not (old_st in {"left", "kicked"} and new_st == "member"):
-            return
-
-        user = event.new_chat_member.user
-        if user.is_bot:
-            return
-
-        cfg = store.get_dm_greeter(chat.id)
-        if not cfg["enabled_join"]:
-            return
-
-        body = render_template(
-            cfg["message_html"],
-            user_id=user.id,
-            first_name=user.first_name,
-            full_name=user.full_name,
-            username=user.username,
-            chat_title=chat.title or "the group",
-        )
-        kb = build_custom_keyboard(cfg["buttons"], chat_id=chat.id, scope="dm")
-        try:
-            await bot.send_message(
-                chat_id=user.id,
-                text=body,
-                parse_mode=ParseMode.HTML,
-                reply_markup=kb,
-                disable_web_page_preview=True,
-            )
-        except (TelegramForbiddenError, TelegramBadRequest):
-            pass  # User has not started the bot in DM yet — silently ignore
-
     # --- Custom Action Button Handler (cbtn:<scope>:<chat_id>:<idx>) ---
     @router.callback_query(F.data.startswith("cbtn:"))
     async def on_custom_button(cb: CallbackQuery, bot: Bot):
@@ -714,12 +790,53 @@ def create_features_router(store: FeaturesStore) -> Router:
         if cb.message:
             await cb.message.answer(rendered, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
-    # --- Clean /changes Command & Inline Button/Color Builder ---
+    # --- Direct Custom Command Handler (/rules, /help, /links, etc.) ---
+    def _is_direct_custom_cmd(msg: Message) -> bool:
+        if msg.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP} or not msg.text:
+            return False
+        cmd = _extract_cmd(msg)
+        if not cmd or cmd in BUILTIN_HANDLED_CMDS:
+            return False
+        cfg = store.get_change(msg.chat.id, cmd)
+        if not cfg.get("enabled", True):
+            return False
+        return bool((cfg.get("message_html") or "").strip() or cfg.get("buttons"))
+
+    @router.message(_is_direct_custom_cmd)
+    async def on_direct_custom_command(msg: Message):
+        cmd = _extract_cmd(msg)
+        cfg = store.get_change(msg.chat.id, cmd)
+        clear_chat_command(msg.chat.id)
+
+        replied = (
+            msg.reply_to_message.from_user
+            if msg.reply_to_message and msg.reply_to_message.from_user
+            else None
+        )
+        target = replied or msg.from_user
+        body = render_template(
+            (cfg.get("message_html") or "").strip() or f"<b>/{html.escape(cmd)}</b>",
+            user_id=target.id if target else 0,
+            first_name=target.first_name if target else "Member",
+            full_name=target.full_name if target else "Member",
+            username=target.username if target else None,
+            chat_title=msg.chat.title or "this group",
+        )
+        kb = build_custom_keyboard(cfg["buttons"], chat_id=msg.chat.id, scope=f"cmd_{cmd}")
+
+        # Temporarily clear command context so SentinelUIMiddleware does not append buttons twice
+        tok = set_command_context(None)
+        try:
+            await msg.reply(body, parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
+        finally:
+            reset_command_context(tok)
+
+    # --- /changes Command & Inline Button/Color Builder ---
     def _changes_home_kb(chat_id: int) -> InlineKeyboardMarkup:
         items = store.list_changes(chat_id)
         rows = []
         row = []
-        for it in items[:10]:
+        for it in items[:12]:
             cnt = len(it["buttons"])
             badge = f" ({cnt})" if cnt else ""
             row.append(
@@ -788,9 +905,17 @@ def create_features_router(store: FeaturesStore) -> Router:
         if not msg.from_user:
             return
         if msg.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}:
-            return await msg.reply("Run <code>/changes</code> inside your group (or manage everything in the Mini App Studio).", parse_mode=ParseMode.HTML)
-        store.upsert_chat(msg.chat.id, msg.chat.title or f"Group {msg.chat.id}", "supergroup", bool(getattr(msg.chat, "is_forum", False)))
-        if not await _is_admin(bot, msg.chat.id, msg.from_user.id):
+            return await msg.reply(
+                "Run <code>/changes</code> inside your group (or manage everything in the Mini App Studio).",
+                parse_mode=ParseMode.HTML,
+            )
+        await store.upsert_chat(
+            msg.chat.id,
+            msg.chat.title or f"Group {msg.chat.id}",
+            msg.chat.username or "",
+            bool(getattr(msg.chat, "is_forum", False)),
+        )
+        if not await _is_admin(bot, sentinel_db, msg.chat.id, msg.from_user.id):
             return await msg.reply("Only group admins can customize messages and buttons.")
 
         text = (
@@ -815,7 +940,7 @@ def create_features_router(store: FeaturesStore) -> Router:
             return await cb.answer()
 
         chat_id = int(parts[2])
-        if not await _is_admin(bot, chat_id, cb.from_user.id):
+        if not await _is_admin(bot, sentinel_db, chat_id, cb.from_user.id):
             return await cb.answer("Admins only.", show_alert=True)
 
         if action == "home":
@@ -842,7 +967,9 @@ def create_features_router(store: FeaturesStore) -> Router:
                 f"┌ {ce('💎', tier='outline')} Premium emojis &amp; HTML formatting are preserved\n"
                 f"└ {ce('📌', tier='outline')} Variables: <code>{{mention}}</code> <code>{{first_name}}</code> <code>{{chat}}</code>",
                 parse_mode=ParseMode.HTML,
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[styled_button("Cancel", emoji="✖", callback_data=f"chui:open:{chat_id}:{target}")]]),
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[[styled_button("Cancel", emoji="✖", callback_data=f"chui:open:{chat_id}:{target}")]]
+                ),
             )
             return await cb.answer("Send the new message in chat.")
 
@@ -854,7 +981,9 @@ def create_features_router(store: FeaturesStore) -> Router:
                 f"├ {ce('💬', tier='outline')} Or for a popup/message: <code>Rules | Be respectful!</code>\n"
                 f"└ {ce('💎', tier='outline')} Next tap picks the button color",
                 parse_mode=ParseMode.HTML,
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[styled_button("Cancel", emoji="✖", callback_data=f"chui:open:{chat_id}:{target}")]]),
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[[styled_button("Cancel", emoji="✖", callback_data=f"chui:open:{chat_id}:{target}")]]
+                ),
             )
             return await cb.answer("Send: Label | URL or message")
 
@@ -870,13 +999,13 @@ def create_features_router(store: FeaturesStore) -> Router:
                 btns = list(cfg["buttons"])
                 draft["row"] = len(btns) // 2
                 btns.append(draft)
-                store.save_dm_greeter(chat_id, {"buttons": btns})
+                await store.save_dm_greeter(chat_id, {"buttons": btns})
             else:
                 cfg = store.get_change(chat_id, target)
                 btns = list(cfg["buttons"])
                 draft["row"] = len(btns) // 2
                 btns.append(draft)
-                store.save_change(chat_id, target, {"buttons": btns})
+                await store.save_change(chat_id, target, {"buttons": btns})
             pending_edit.pop((chat_id, cb.from_user.id), None)
             card, kb = _changes_item_card(chat_id, target)
             await cb.message.edit_text(card, parse_mode=ParseMode.HTML, reply_markup=kb)
@@ -884,9 +1013,9 @@ def create_features_router(store: FeaturesStore) -> Router:
 
         if action == "clrbtn":
             if target == "__dm__":
-                store.save_dm_greeter(chat_id, {"buttons": []})
+                await store.save_dm_greeter(chat_id, {"buttons": []})
             else:
-                store.save_change(chat_id, target, {"buttons": []})
+                await store.save_change(chat_id, target, {"buttons": []})
             card, kb = _changes_item_card(chat_id, target)
             await cb.message.edit_text(card, parse_mode=ParseMode.HTML, reply_markup=kb)
             return await cb.answer("Buttons cleared.")
@@ -909,32 +1038,25 @@ def create_features_router(store: FeaturesStore) -> Router:
 
         await cb.answer()
 
-    router.has_session = lambda cid, uid: bool(_get_session(cid, uid))
-
     @router.message(
         F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}),
         F.text,
         lambda m: bool(m.from_user and _get_session(m.chat.id, m.from_user.id)),
     )
     async def on_changes_input(msg: Message):
-        if not msg.from_user or not msg.text:
+        if not msg.from_user or not msg.text or msg.text.startswith("/"):
             return
-        # Passively record active group for the Mini App Log Group picker
-        store.upsert_chat(msg.chat.id, msg.chat.title or f"Group {msg.chat.id}", "supergroup", bool(getattr(msg.chat, "is_forum", False)))
-
         sess = _get_session(msg.chat.id, msg.from_user.id)
         if not sess:
-            return
-        if msg.text.startswith("/"):
             return
 
         target = sess["target"]
         if sess["mode"] == "msg":
             raw_html = getattr(msg, "html_text", None) or html.escape(msg.text)
             if target == "__dm__":
-                store.save_dm_greeter(msg.chat.id, {"message_html": raw_html})
+                await store.save_dm_greeter(msg.chat.id, {"message_html": raw_html})
             else:
-                store.save_change(msg.chat.id, target, {"message_html": raw_html})
+                await store.save_change(msg.chat.id, target, {"message_html": raw_html})
             pending_edit.pop((msg.chat.id, msg.from_user.id), None)
             card, kb = _changes_item_card(msg.chat.id, target)
             await msg.reply(card, parse_mode=ParseMode.HTML, reply_markup=kb)
@@ -942,7 +1064,10 @@ def create_features_router(store: FeaturesStore) -> Router:
 
         if sess["mode"] == "btn_spec":
             if "|" not in msg.text:
-                return await msg.reply("Use format: <code>Label | https://link.com</code> or <code>Label | Popup message</code>", parse_mode=ParseMode.HTML)
+                return await msg.reply(
+                    "Use format: <code>Label | https://link.com</code> or <code>Label | Popup message</code>",
+                    parse_mode=ParseMode.HTML,
+                )
             label, val = [x.strip() for x in msg.text.split("|", 1)]
             if not label or not val:
                 return await msg.reply("Both label and value are required.")
@@ -1045,13 +1170,13 @@ class ChatIdOnly(BaseModel):
     cmd_name: Optional[str] = Field(default=None)
 
 
-def create_features_api_router(store: FeaturesStore, bot: Bot) -> APIRouter:
+def create_features_api_router(store: FeaturesStore, bot: Bot, sentinel_db: Any = None) -> APIRouter:
     api = APIRouter(prefix="/api/miniapp/studio", tags=["sentinel-studio"])
 
     async def _require_admin(chat_id: int, init_data: str) -> dict[str, Any]:
         user = _verify_init_data(init_data, bot.token)
         uid = int(user.get("id", 0))
-        if not uid or not await _is_admin(bot, chat_id, uid):
+        if not uid or not await _is_admin(bot, sentinel_db, chat_id, uid):
             raise HTTPException(status_code=403, detail="Admin permissions required.")
         return user
 
@@ -1077,7 +1202,7 @@ def create_features_api_router(store: FeaturesStore, bot: Bot) -> APIRouter:
         patch = payload.model_dump(exclude_none=True, exclude={"chat_id"})
         if "buttons" in patch:
             patch["buttons"] = [b.model_dump() for b in payload.buttons or []]
-        saved = store.save_dm_greeter(payload.chat_id, patch)
+        saved = await store.save_dm_greeter(payload.chat_id, patch)
         return {"dm_greeter": saved}
 
     @api.post("/dm-greeter/test")
@@ -1123,7 +1248,7 @@ def create_features_api_router(store: FeaturesStore, bot: Bot) -> APIRouter:
     ):
         await _require_admin(payload.chat_id, x_telegram_init_data)
         if payload.unlink:
-            saved = store.save_log_link(
+            saved = await store.save_log_link(
                 payload.chat_id,
                 {"enabled": False, "log_chat_id": None, "log_chat_title": "", "topic_id": None},
             )
@@ -1134,14 +1259,19 @@ def create_features_api_router(store: FeaturesStore, bot: Bot) -> APIRouter:
             try:
                 dest = await bot.get_chat(int(payload.log_chat_id))
                 patch["log_chat_title"] = dest.title or f"Group {dest.id}"
-                store.upsert_chat(dest.id, patch["log_chat_title"], "supergroup", bool(getattr(dest, "is_forum", False)))
+                await store.upsert_chat(
+                    dest.id,
+                    patch["log_chat_title"],
+                    getattr(dest, "username", "") or "",
+                    bool(getattr(dest, "is_forum", False)),
+                )
             except Exception as e:
                 raise HTTPException(
                     status_code=400,
                     detail=f"Bot cannot reach group {payload.log_chat_id}. Add Sentinel there as admin first. ({e})",
                 )
         try:
-            saved = store.save_log_link(payload.chat_id, patch)
+            saved = await store.save_log_link(payload.chat_id, patch)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         return {"log_group": saved}
@@ -1163,10 +1293,13 @@ def create_features_api_router(store: FeaturesStore, bot: Bot) -> APIRouter:
             f"┌ {ce('🔗', tier='outline')} Source Chat: <code>{payload.chat_id}</code>\n"
             f"└ {ce('💎', tier='outline')} Tested by: {html.escape(user.get('first_name', 'Admin'))}"
         )
+        tok = enter_log_forward()
         try:
             await bot.send_message(int(cfg["log_chat_id"]), text, **kwargs)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Could not post to log group: {e}")
+        finally:
+            exit_log_forward(tok)
         return {"ok": True, "message": "Test log posted to secondary group!"}
 
     @api.post("/changes")
@@ -1176,13 +1309,13 @@ def create_features_api_router(store: FeaturesStore, bot: Bot) -> APIRouter:
     ):
         await _require_admin(payload.chat_id, x_telegram_init_data)
         if payload.delete:
-            store.delete_change(payload.chat_id, payload.cmd_name)
+            await store.delete_change(payload.chat_id, payload.cmd_name)
             return {"changes": store.list_changes(payload.chat_id)}
         patch = payload.model_dump(exclude_none=True, exclude={"chat_id", "cmd_name", "delete"})
         if "buttons" in patch:
             patch["buttons"] = [b.model_dump() for b in payload.buttons or []]
         try:
-            store.save_change(payload.chat_id, payload.cmd_name, patch)
+            await store.save_change(payload.chat_id, payload.cmd_name, patch)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         return {"changes": store.list_changes(payload.chat_id)}
@@ -1218,16 +1351,3 @@ def create_features_api_router(store: FeaturesStore, bot: Bot) -> APIRouter:
         return {"ok": True, "message": f"Preview for /{cfg['cmd_name']} sent to your DM!"}
 
     return api
-
-
-# =========================================================
-# ONE-LINE BOOTSTRAP HOOK FOR backend/main.py
-# =========================================================
-def attach_sentinel_features(app: Any, dp: Any, bot: Bot, sentinel_db: Any) -> FeaturesStore:
-    """Wire DM Greeter, /changes builder, Secondary Log forwarder, and Studio APIs."""
-    store = FeaturesStore(_resolve_db_path(sentinel_db))
-    register_log_forwarder(_make_log_forwarder(store))
-    dp.include_router(create_features_router(store))
-    app.include_router(create_features_api_router(store, bot))
-    log.info("Sentinel Features mounted (DM Greeter, /changes Button Builder, Secondary Log Group).")
-    return store
