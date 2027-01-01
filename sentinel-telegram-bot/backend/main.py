@@ -29,6 +29,7 @@ from sentinel_features import (
     _make_log_forwarder,
     create_features_api_router,
     create_features_router,
+    send_member_join_dm_if_enabled,
 )
 from sentinel_gemini import SentinelAI, detect_language_offline
 from sentinel_handlers import SentinelFeatureHandlers
@@ -58,16 +59,15 @@ sentinel_ai = SentinelAI(getattr(settings, "GEMINI_API_KEY", None) or os.getenv(
 sentinel_features = SentinelFeatureHandlers(sentinel_db, sentinel_ai)
 sentinel_rose = SentinelRoseHandlers(sentinel_db)
 disable_mgr = SentinelDisableManager(sentinel_db)
+features_store = FeaturesStore(sentinel_db)
 
-_features_db_path = os.getenv(
-    "SENTINEL_FEATURES_DB",
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "sentinel_features.db"),
-)
-features_store = FeaturesStore(_features_db_path)
 _seen_chats: set[int] = set()
 _features_router_ref = None
 
 bot = Bot(token=settings.BOT_TOKEN) if settings.BOT_TOKEN else None
+
+# Admin panel commands that must never be overridden by join/leave templates
+_SKIP_CMD_CTX = {"changes", "change", "welcome", "goodbye", "setwelcome", "setgoodbye"}
 
 
 def _build_ctx(cmd: str, target_user, chat_title: str, admin_name: str = "Admin") -> dict:
@@ -83,15 +83,22 @@ def _build_ctx(cmd: str, target_user, chat_title: str, admin_name: str = "Admin"
 
 
 async def sentinel_chat_member_middleware(handler, event: ChatMemberUpdated, data: dict):
-    """Attach welcome / goodbye context on chat_member join & leave updates."""
+    """Attach welcome/goodbye context and trigger DM Greeter without blocking sentinel_rose."""
     tok = None
+    active_bot: Bot = data["bot"]
     if event.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         old_st = getattr(event.old_chat_member.status, "value", str(event.old_chat_member.status)).lower()
         new_st = getattr(event.new_chat_member.status, "value", str(event.new_chat_member.status)).lower()
         target = event.new_chat_member.user
         if old_st in {"left", "kicked"} and new_st == "member":
+            if target and not target.is_bot:
+                asyncio.create_task(
+                    send_member_join_dm_if_enabled(
+                        active_bot, features_store, event.chat.id, event.chat.title or "this group", target
+                    )
+                )
             tok = set_command_context(_build_ctx("welcome", target, event.chat.title or ""))
-        elif old_st in {"member", "restricted"} and new_st in {"left", "kicked"}:
+        elif old_st in {"member", "restricted"} and new_st == "left":
             tok = set_command_context(_build_ctx("goodbye", target, event.chat.title or ""))
     try:
         return await handler(event, data)
@@ -115,10 +122,10 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
         if chat_id not in _seen_chats:
             _seen_chats.add(chat_id)
             try:
-                features_store.upsert_chat(
+                await features_store.upsert_chat(
                     chat_id,
                     chat_title,
-                    str(event.chat.type.value if hasattr(event.chat.type, "value") else event.chat.type),
+                    event.chat.username or "",
                     bool(getattr(event.chat, "is_forum", False)),
                 )
             except Exception:
@@ -144,18 +151,19 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
         cmd_tok = None
         if text.startswith("/"):
             raw_cmd = text.split()[0].lstrip("/").split("@")[0].lower()
-            replied_user = (
-                event.reply_to_message.from_user
-                if event.reply_to_message and event.reply_to_message.from_user
-                else None
-            )
-            target_user = replied_user or event.from_user
-            actor_name = (
-                event.from_user.full_name
-                if event.from_user
-                else (event.sender_chat.title if event.sender_chat else "Admin")
-            )
-            cmd_tok = set_command_context(_build_ctx(raw_cmd, target_user, chat_title, actor_name))
+            if raw_cmd not in _SKIP_CMD_CTX:
+                replied_user = (
+                    event.reply_to_message.from_user
+                    if event.reply_to_message and event.reply_to_message.from_user
+                    else None
+                )
+                target_user = replied_user or event.from_user
+                actor_name = (
+                    event.from_user.full_name
+                    if event.from_user
+                    else (event.sender_chat.title if event.sender_chat else "Admin")
+                )
+                cmd_tok = set_command_context(_build_ctx(raw_cmd, target_user, chat_title, actor_name))
 
         try:
             if not event.sender_chat and event.from_user and not event.from_user.is_bot:
@@ -182,20 +190,20 @@ async def sentinel_message_middleware(handler, event: Message, data: dict):
                     except Exception as exc:
                         logger.warning("Sentinel stat log skipped: %s", exc)
 
-                    in_changes_session = bool(
-                        _features_router_ref
-                        and getattr(_features_router_ref, "has_session", None)
-                        and _features_router_ref.has_session(chat_id, user.id)
-                    )
-                    is_cmd = text.startswith("/") or text.lower() in {"rep list", "replist"}
-                    if is_cmd or in_changes_session:
-                        return await handler(event, data)
+                in_changes_session = bool(
+                    _features_router_ref
+                    and getattr(_features_router_ref, "has_session", None)
+                    and _features_router_ref.has_session(chat_id, user.id)
+                )
+                is_cmd = text.startswith("/") or text.lower() in {"rep list", "replist"}
+                if is_cmd or in_changes_session:
+                    return await handler(event, data)
 
-                    if await sentinel_db.is_approved(chat_id, user.id):
-                        return None
-                    chat_cfg = await sentinel_db.get_chat_settings(chat_id)
-                    if not chat_cfg.get("ai_mod_enabled", False):
-                        return None
+                if await sentinel_db.is_approved(chat_id, user.id):
+                    return None
+                chat_cfg = await sentinel_db.get_chat_settings(chat_id)
+                if not chat_cfg.get("ai_mod_enabled", False):
+                    return None
 
             return await handler(event, data)
         finally:
@@ -211,7 +219,8 @@ async def lifespan(app: FastAPI):
 
     await init_db()
     await sentinel_db.connect()
-    logger.info("Database initialized (Sentinel stats, cards, tags & Rose admin suite ready).")
+    await features_store.init()
+    logger.info("Database initialized (PostgreSQL stats, cards, tags, Rose suite & Studio features ready).")
 
     bot_task = None
     plugin_engine = None
@@ -223,15 +232,20 @@ async def lifespan(app: FastAPI):
         register_changes_provider(features_store.get_change)
 
         dp = create_dispatcher()
-        dp.include_router(create_mod_actions_router(sentinel_db))
 
+        # Priority order (inserted at front in reverse order):
+        # 1. disable_mgr -> 2. mod_actions (suimod/legacy smod) -> 3. studio_features -> 4. sentinel_handlers -> 5. sentinel_rose
         dp.include_router(sentinel_rose.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
+
         dp.include_router(sentinel_features.router)
         dp.sub_routers.insert(0, dp.sub_routers.pop())
 
-        _features_router_ref = create_features_router(features_store)
+        _features_router_ref = create_features_router(features_store, sentinel_db)
         dp.include_router(_features_router_ref)
+        dp.sub_routers.insert(0, dp.sub_routers.pop())
+
+        dp.include_router(create_mod_actions_router(sentinel_db))
         dp.sub_routers.insert(0, dp.sub_routers.pop())
 
         dp.include_router(disable_mgr.router)
@@ -282,7 +296,7 @@ app.add_middleware(
 app.include_router(api_router)
 if bot:
     app.include_router(create_miniapp_router(db=sentinel_db, bot=bot, disable_mgr=disable_mgr))
-    app.include_router(create_features_api_router(features_store, bot))
+    app.include_router(create_features_api_router(features_store, bot, sentinel_db))
 
 ROOT_DIR = os.path.dirname(os.path.dirname(__file__))
 DIST_DIR = os.path.join(ROOT_DIR, "miniapp", "dist")
